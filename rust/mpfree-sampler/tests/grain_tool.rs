@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn demo(name: &str, seed: &str) -> PathBuf {
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&out);
     let run = Command::new(env!("CARGO_BIN_EXE_mpfree-grain"))
         .arg("--demo")
@@ -56,6 +56,9 @@ fn the_grain_tool_renders_every_preset_repeatably() {
         assert_eq!(read(&a, &f), read(&b, &f), "{p} differs with the same seed");
     }
     assert_ne!(read(&a, "cloud.wav"), read(&c, "cloud.wav"));
+    for dir in [a, b, c] {
+        std::fs::remove_dir_all(dir).unwrap();
+    }
     let bad = Command::new(env!("CARGO_BIN_EXE_mpfree-grain"))
         .arg("--demo")
         .output()
