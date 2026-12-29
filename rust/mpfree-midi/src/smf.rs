@@ -141,7 +141,7 @@ impl Smf {
         let mut events = t.events.clone();
         events.sort_by_key(|(tick, m)| (*tick, rank(m)));
         // Notes on, per channel and note, to let go at the end.
-        let mut on = vec![0u16; 16 * 128];
+        let mut on = vec![0usize; 16 * 128];
         let mut at = 0;
         for (tick, m) in &events {
             match *m {
@@ -637,7 +637,7 @@ pub fn read(bytes: &[u8]) -> Result<Reading, SmfError> {
     meters.sort_by_key(|m| m.0);
     let end = tracks.iter().map(|t| ppq(t.end)).max().unwrap_or(0);
     // A type 1 file's first track names the song when it plays nothing.
-    let conductor = format == 1 && tracks.len() > 1 && tracks[0].events.is_empty();
+    let conductor = format == 1 && tracks[0].events.is_empty();
     let name = if format == 0 || conductor {
         tracks[0].name.clone().unwrap_or_default()
     } else {
@@ -886,6 +886,37 @@ mod tests {
             chunk(&mut b, t);
         }
         b
+    }
+
+    #[test]
+    fn tempo_only_export_keeps_its_name_without_adding_a_track() {
+        let song = Smf {
+            name: "Tempo map".into(),
+            tempos: vec![(0, 120.0)],
+            meters: vec![(0, 4, 4)],
+            tracks: vec![],
+            end: 3840,
+        };
+        assert_eq!(super::read(&song.bytes()).unwrap().smf, song);
+    }
+
+    #[test]
+    fn export_releases_more_than_u16_max_overlapping_notes() {
+        let count = usize::from(u16::MAX) + 1;
+        let song = Smf {
+            name: String::new(),
+            tempos: vec![],
+            meters: vec![],
+            tracks: vec![SmfTrack {
+                name: String::new(),
+                events: vec![(0, on(0, 60, 100)); count],
+            }],
+            end: 960,
+        };
+        let loaded = super::read(&song.bytes()).unwrap();
+        let events = &loaded.smf.tracks[0].events;
+        assert_eq!(events.len(), count * 2);
+        assert!(events[count..].iter().all(|e| *e == (960, off(0, 60))));
     }
 
     #[test]
