@@ -92,7 +92,9 @@ The list of kits opens over the page from **PADS PLAY** on Play or **Kit** on th
 
 At the right edge, the **Q-Link column** shows four cards, one for each Q-Link knob beside the screen, in the same order (knob 1 at the top). Each card shows the knob's number and what it controls, over a ring with its value in it. Turn the knob, or drag up and down on its card. The knobs are touch-sensitive: rest a finger on one and its card lights up, so you can see what a knob does before you turn it. What the cards control changes with the page; each chapter has a table.
 
-Next to it, the **master bar** shows how loud MPFree's output is: two meters (left and right) that hold their peaks, the level as a number under them, and the master fader's handle across them. Drag the handle to set the overall level. It starts at -6 dB, the level the browser auditions sounds at, so a sound plays as loud on the pads as it did when you heard it in the browser. **LIM** lights under the meters, with how much it is holding back, when the master's safety limiter is stopping the output from distorting (see [The master and Master safety](../making-music/mixing-and-effects.md#the-master-and-master-safety)).
+Next to it, the **master bar** shows the left and right meters, their peaks and the master level. Drag the handle across the meters to set the overall level. **LIM** lights when the safety limiter reduces the output and shows how much it is holding back (see [The master and Master safety](../making-music/mixing-and-effects.md#the-master-and-master-safety)).
+
+**Turn down the MPC and speakers before launching.** The full **Mode → MPFree** tile starts the master at **0 dB**. The regular USB version starts at −6 dB. The 60-second and 5-minute trials start at −30 dB and go up to −24 dB. Browser auditions have their own level, so play a pad as you bring the volume up.
 
 ## The hint line
 

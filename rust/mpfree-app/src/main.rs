@@ -364,12 +364,7 @@ struct Options {
 const TEST_TOP_DB: f32 = -6.0;
 /// The drums and click checks' level without `--gain-db`.
 const TEST_GAIN_DB: f32 = -12.0;
-/// The top of the pad player's level without `--gain-db`: 0 dB, as the
-/// mixer's master fader and Akai's own. It starts 6 dB under, at the
-/// browser's audition level ([`preview::LEVEL_DB`]), so a sound heard in
-/// the browser plays as loud on the pads. Until round 4 the top was
-/// -12 dB, a first-test precaution, and pads played 12 dB under the
-/// audition (Jay: "much quieter" on Play).
+/// The pad player's maximum master fader setting without `--gain-db`.
 const PLAYER_TOP_DB: f32 = 0.0;
 
 impl Options {
@@ -382,6 +377,17 @@ impl Options {
             TEST_GAIN_DB
         };
         self.gain_db.unwrap_or(default)
+    }
+
+    /// The full MPC launcher starts at unity. Preserve the usual 6 dB
+    /// margin for USB, timed trials and explicitly reduced output caps.
+    fn initial_level_db(&self) -> f32 {
+        let top = self.gain_db();
+        if self.launcher && top == PLAYER_TOP_DB {
+            top
+        } else {
+            (top - 6.0).max(LEVEL_MIN_DB)
+        }
     }
 }
 
@@ -11170,7 +11176,7 @@ fn player_session(
     let mut play = Playback::start(open_acva(out, periods)?, periods)?;
     progress(out, 6, "Ready", "Have fun", 1.0);
     let max_db = o.gain_db();
-    let mut level_db = (max_db - 6.0).max(LEVEL_MIN_DB);
+    let mut level_db = o.initial_level_db();
     out.show(gui::ToUi::Level { db: level_db });
     // The mixer sums everything; the Level is its master fader (mixing.rs).
     let mut mix = mixing::MixHost::new(RATE, level_db, max_db);
@@ -19379,6 +19385,17 @@ mod tests {
         let o = parse_args(&args("app --launcher --data /test")).unwrap();
         assert!(o.launcher);
         assert_eq!(o.gain_db(), 0.0);
+        assert_eq!(o.initial_level_db(), 0.0);
+        for (cmd, expected) in [
+            ("app --launcher --data /test --gain-db 0", 0.0),
+            ("app --launcher --data /test --gain-db -12", -18.0),
+            ("app --launcher --data /test --gain-db -40", -40.0),
+            ("app --gain-db 0", -6.0),
+            ("play --seconds 300 --gain-db -24", -30.0),
+        ] {
+            let options = parse_args(&args(cmd)).unwrap();
+            assert_eq!(options.initial_level_db(), expected, "{cmd}");
+        }
         for bad in [
             "app --launcher",
             "app --launcher --data /test --seconds 300",
@@ -23007,7 +23024,7 @@ mod tests {
         let o = parse_args(&args("app")).unwrap();
         assert_eq!(o.gain_db(), 0.0, "the pad player's top is 0 dB");
         assert_eq!(
-            o.gain_db() - 6.0,
+            o.initial_level_db(),
             preview::LEVEL_DB,
             "and it starts at the audition's level"
         );

@@ -4143,6 +4143,26 @@ mod tests {
     }
 
     #[test]
+    fn launcher_starts_six_db_above_usb_and_keeps_the_master_limiter() {
+        let render = |command: &str, input: f32| {
+            let args: Vec<String> = command.split_whitespace().map(String::from).collect();
+            let o = crate::parse_args(&args).unwrap();
+            let mut mix = MixHost::new(RATE, o.initial_level_db(), o.gain_db());
+            assert_eq!(mix.level(), o.initial_level_db());
+            run(&mut mix, 400, input, 0.0)
+        };
+        let launcher = "app --launcher --data /test --gain-db 0";
+        let (usb, _) = render("app --gain-db 0", 0.5);
+        let (peak, caught) = render(launcher, 0.5);
+        assert!(!caught);
+        assert!((peak - 0.5).abs() < 0.01, "{peak}");
+        let boost = 20.0 * (peak / usb).log10();
+        assert!((boost - 6.0).abs() < 0.01, "{boost} dB");
+        let (peak, caught) = render(launcher, 1.6);
+        assert!(caught && peak <= 1.0, "{peak}");
+    }
+
+    #[test]
     fn the_engines_reach_the_master_at_the_level() {
         let mut h = MixHost::new(RATE, -6.0, -6.0);
         let (peak, caught) = run(&mut h, 200, 0.5, 0.0);

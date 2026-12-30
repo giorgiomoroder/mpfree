@@ -1,8 +1,9 @@
 # MPFree on an original MPC One running MPC 3.11
 
 **Save your Akai project before every launch.** Tapping the tile immediately
-closes Akai and discards unsaved edits. Turn down the MPC and speakers
-first. The full player starts **24 dB louder** than the timed tests.
+closes Akai and discards unsaved edits. **Turn down the MPC and speakers
+before launching.** The full player's master now starts at **0 dB**, 6 dB
+above the previous version and 30 dB above the timed trials.
 
 These optional launchers use [Akai's documented app switch](https://github.com/inmusic-software/mpc-sdk/blob/main/features/code/launchers/docs/launching.md#stopping-the-mpc-application).
 They leave firmware and boot settings alone. The USB creator and its
@@ -10,9 +11,9 @@ They leave firmware and boot settings alone. The USB creator and its
 
 ## Play and save
 
-1. Save in Akai, stop playback and open **Mode → MPFree**. Start with the
-   volume low. The initial player level is −6 dB and the maximum is 0 dB.
-   Choose a kit with the wheel or touchscreen.
+1. Save in Akai, stop playback and open **Mode → MPFree**. Choose a kit
+   with the wheel or touchscreen. Tap a pad and slowly raise the volume.
+   Browser auditions have their own level.
 2. **STOP** stops the transport. **SHIFT + BROWSE** saves the project.
    Wait for confirmation. The first save gets a name like **Project 1**.
    Use **BROWSE → Projects** to open it. Use Save as to name a copy.
@@ -48,11 +49,12 @@ setup and scanning for native plugins on the shared drive.
 
 | Folder and tile | Copy `play.sh` as | Manifest source | Session | Starting level |
 | --- | --- | --- | --- | --- |
-| MPFree | `mpfree.sh` | `launcher-app.json` | Open-ended with saving | −6 dB |
+| MPFree | `mpfree.sh` | `launcher-app.json` | Open-ended with saving | 0 dB |
 | MPFree 60s | `play.sh` | `launcher.json` | Single use | −30 dB |
 | MPFree 5 min | `play-5min.sh` | `launcher-5min.json` | Repeatable trial | −30 dB |
 
-The two timed trials cap gain at −24 dB. Their edits are temporary.
+The regular USB version starts at −6 dB. The two timed trials cap gain
+at −24 dB. Their edits are temporary.
 **STOP** exits a trial early. During pad recording press it once to
 finish the take and again to exit.
 
