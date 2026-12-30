@@ -186,6 +186,28 @@ fn dragging_a_knob_up_turns_it_up_on_the_node() {
 }
 
 #[test]
+fn a_dragged_knob_keeps_the_wheel_only_while_visible() {
+    let mut r = rig("Grit Bass");
+    r.page("Filter");
+    let (x, y) = centre(r.ctl(pp::CUTOFF).1.cell);
+    for (phase, y) in [(Touch::Down, y), (Touch::Move, y - 40)] {
+        let ev = r.ui.touch(1, phase, x, y).unwrap();
+        r.panel.event(&mut r.ui, &ev);
+    }
+    let i = r.ui.held().expect("drag keeps the wheel").target.index;
+    assert!(matches!(
+        r.panel.held_turn(&mut r.ui, i, 1),
+        Some(SynthAction::Set { id: pp::CUTOFF, .. })
+    ));
+    // A little sideways movement without vertical travel cannot take
+    // back the wheel's change.
+    assert!(r.ui.touch(1, Touch::Move, x + 2, y - 40).is_none());
+    r.page("Env");
+    assert_eq!(r.panel.held_turn(&mut r.ui, i, 1), None);
+    r.ui.touch(1, Touch::Cancel, x, y);
+}
+
+#[test]
 fn a_fader_drags_over_its_own_track() {
     let mut r = rig("Init");
     r.page("Env");

@@ -290,6 +290,8 @@ struct Drag {
     x0: i32,
     y0: i32,
     pos0: f32,
+    /// Finger travel since touch-down in knob units.
+    travel: f32,
     /// Pixels for the whole range; along x when `across`, else up the
     /// screen (down for a drawbar, `down`).
     px: f32,
@@ -382,6 +384,14 @@ fn choice_rows(names: &[String], w: i32) -> i32 {
 }
 
 impl SectionView {
+    /// A wheel turn under a resting finger changes the starting value
+    /// of the drag too. A tiny motion must not undo that turn.
+    pub(crate) fn follow_turn(&mut self, i: usize, pos: f32) {
+        if let Some(d) = self.drag.as_mut().filter(|d| d.index == i) {
+            d.pos0 = pos - d.travel;
+        }
+    }
+
     pub fn new() -> SectionView {
         SectionView {
             spec: String::new(),
@@ -1166,8 +1176,16 @@ impl Widget for SectionView {
         }
         let (si, ci) = self.hit(&geo, x, y)?;
         let c = &self.sections[si].controls[ci];
-        (!matches!(c.kind, Kind::Meter))
-            .then(|| Target::tap("tile", c.index, c.label.clone(), geo[si].controls[ci].cell))
+        let cell = geo[si].controls[ci].cell;
+        match c.kind {
+            Kind::Meter => None,
+            // Dragging a value keeps it under the wheel, even past the
+            // movement threshold that cancels a tap.
+            Kind::Knob { .. } | Kind::Fader { .. } | Kind::Drawbar { .. } | Kind::Slider { .. } => {
+                Some(Target::drag("tile", c.index, c.label.clone(), cell))
+            }
+            _ => Some(Target::tap("tile", c.index, c.label.clone(), cell)),
+        }
     }
 
     fn touch(&mut self, finger: u64, phase: Touch, x: i32, y: i32, r: Rect) -> Option<EventKind> {
@@ -1190,6 +1208,7 @@ impl Widget for SectionView {
                             x0: x,
                             y0: y,
                             pos0: pos,
+                            travel: 0.0,
                             px: DRAG_PX,
                             across: false,
                             down: false,
@@ -1200,6 +1219,7 @@ impl Widget for SectionView {
                             x0: x,
                             y0: y,
                             pos0: pos,
+                            travel: 0.0,
                             px: cg.track.h.max(40) as f32,
                             across: false,
                             down: false,
@@ -1210,6 +1230,7 @@ impl Widget for SectionView {
                             x0: x,
                             y0: y,
                             pos0: pos,
+                            travel: 0.0,
                             px: cg.track.h.max(40) as f32,
                             across: false,
                             down: true,
@@ -1220,6 +1241,7 @@ impl Widget for SectionView {
                             x0: x,
                             y0: y,
                             pos0: pos,
+                            travel: 0.0,
                             px: cg.track.w.max(40) as f32,
                             across: true,
                             down: false,
@@ -1257,7 +1279,7 @@ impl Widget for SectionView {
                 None
             }
             Touch::Move => {
-                let d = self.drag.as_ref().filter(|d| d.finger == finger)?;
+                let d = self.drag.as_mut().filter(|d| d.finger == finger)?;
                 let moved = if d.across {
                     (x - d.x0) as f32
                 } else if d.down {
@@ -1265,7 +1287,8 @@ impl Widget for SectionView {
                 } else {
                     (d.y0 - y) as f32
                 };
-                let pos = (d.pos0 + moved / d.px).clamp(0.0, 1.0);
+                d.travel = moved / d.px;
+                let pos = (d.pos0 + d.travel).clamp(0.0, 1.0);
                 let index = d.index;
                 let mut changed = false;
                 for s in &mut self.sections {

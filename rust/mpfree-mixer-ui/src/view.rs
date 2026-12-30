@@ -889,6 +889,19 @@ impl MixerView {
         Some((*strips.get(k)?, j))
     }
 
+    /// The reading after a wheel turn, for the hint line above or below
+    /// the strip being touched.
+    pub fn control_value(&self, t: &Target, r: Rect) -> Option<String> {
+        let (strip, j) = self.strip_of(t, r)?;
+        let s = self.state.strip(strip)?;
+        match t.id {
+            "fader" => Some(db_text(s.volume_db)),
+            "pan" => Some(pan_text(s.pan)),
+            "send" => Some(db_text(s.sends?.get(j)?.db)),
+            _ => None,
+        }
+    }
+
     /// The strip parameter a fader, pan, send, M or S target sets (for
     /// SHIFT + a touch's MIDI Learn): its strip and the parameter's id.
     /// None for other targets, and for a send the strip doesn't have.
@@ -4899,6 +4912,10 @@ mod tests {
     #[test]
     fn the_data_wheel_turns_a_fader_pan_or_send_as_the_q_links_do() {
         let mut ui = ui(state(12));
+        let reading = |ui: &Ui| {
+            let mixer = ui.get::<MixerView>(crate::MIXER).unwrap();
+            mixer.control_value(&ui.focused()?.target, ui.rect_of(crate::MIXER)?)
+        };
         let mut c = mpfree_ui::SoftCanvas::new(1280, 800);
         ui.paint(&mut c);
         let p = strip_parts(&ui, 2);
@@ -4909,6 +4926,7 @@ mod tests {
         assert_eq!(ev.widget, crate::MIXER);
         let a = crate::take_actions(&mut ui);
         let want = crate::qlinks::level_turn(0.0, 1, false);
+        assert_eq!(reading(&ui), Some(db_text(want)));
         assert_eq!(
             a,
             vec![MixAction::Set {
@@ -4928,6 +4946,7 @@ mod tests {
         let (x, y) = mid(sends_row(&ui, 2).pan);
         ui.focus_at(x, y);
         ui.focus_step(-3);
+        assert_eq!(reading(&ui).as_deref(), Some("L6"));
         assert_eq!(
             crate::take_actions(&mut ui),
             vec![MixAction::Set {
@@ -4940,6 +4959,10 @@ mod tests {
         let (x, y) = mid(sends_row(&ui, 0).send[1]);
         assert_eq!(ui.focus_at(x, y).unwrap().id, "send");
         ui.focus_step(1);
+        assert_eq!(
+            reading(&ui),
+            Some(db_text(crate::qlinks::level_turn(-12.0, 1, false)))
+        );
         let a = crate::take_actions(&mut ui);
         assert_eq!(
             a,

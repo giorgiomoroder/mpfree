@@ -19981,9 +19981,15 @@ impl Player {
         };
         self.held_used();
         if h.widget == synth_view::TILES {
-            // The tile is the selected one since the finger came down.
             self.ui.held_turned();
-            self.apply(ToUi::SynthWheel(delta));
+            if let Some(a) = self
+                .synth
+                .as_mut()
+                .and_then(|p| p.held_turn(&mut self.ui, h.target.index, delta))
+            {
+                self.outbox.push(FromUi::Synth(a));
+            }
+            self.refresh_qlinks();
         } else if h.target.id == "marker"
             && self.view.sampler()
             && self
@@ -20038,6 +20044,11 @@ impl Player {
     fn held_value(&self, h: &mpfree_ui::PageTarget) -> Option<String> {
         if h.widget == synth_view::TILES {
             return self.synth.as_ref()?.wheel_text();
+        }
+        if h.widget == mpfree_mixer_ui::MIXER {
+            let mixer = self.ui.get::<mpfree_mixer_ui::MixerView>(&h.widget)?;
+            let value = mixer.control_value(&h.target, self.ui.rect_of(&h.widget)?)?;
+            return Some(format!("{} {value}{HELD_TOLD}", h.target.label));
         }
         if h.widget == time_view::NOTES && h.target.id == mpfree_time_ui::editor::HELD_NOTE {
             // A note on the roll (piano roll plan 1C.3): its velocity, or
@@ -35487,6 +35498,24 @@ mod tests {
         p.touch(9, Touch::Down, x, y);
         p.tick(0.0);
         assert!(p.take_actions().contains(&FromUi::Held(true)));
+        // A second finger selects another knob and lifts. The first
+        // finger still owns the wheel, even though focus has moved.
+        let first = p.synth.as_ref().unwrap().param_of(&t).unwrap();
+        let other = p
+            .ui
+            .targets()
+            .into_iter()
+            .find(|v| {
+                v.widget == synth_view::TILES && v.target.id == "knob" && v.target.index != t.index
+            })
+            .expect("a second knob")
+            .target;
+        let (u, v) = other.centre();
+        p.touch(10, Touch::Down, u, v);
+        p.touch(10, Touch::Up, u, v);
+        assert_ne!(p.synth.as_ref().unwrap().focus(), Some(first));
+        assert_eq!(p.ui.held().unwrap().target.index, t.index);
+        p.take_actions();
         p.apply(ToUi::Held {
             delta: 3,
             fine: false,
@@ -35494,7 +35523,7 @@ mod tests {
         let acts = p.take_actions();
         assert!(
             acts.iter()
-                .any(|a| matches!(a, FromUi::Synth(SynthAction::Set { .. }))),
+                .any(|a| matches!(a, FromUi::Synth(SynthAction::Set { id, .. }) if *id == first)),
             "{acts:?}"
         );
         let mut v: Vec<FromUi> = p.touch(9, Touch::Up, x, y).into_iter().collect();

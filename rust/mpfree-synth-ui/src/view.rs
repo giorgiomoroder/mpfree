@@ -589,6 +589,21 @@ impl SynthPanel {
         self.turn(ui, i, ticks)
     }
 
+    /// A second touch or a Q-Link can move focus while a finger stays
+    /// down. Turn its original control if it is still on this page.
+    pub fn held_turn(&mut self, ui: &mut Ui, i: usize, ticks: i32) -> Option<SynthAction> {
+        if self.state.params.get(i)?.readonly
+            || !self
+                .arrangement
+                .sections
+                .iter()
+                .any(|s| s.params.contains(&i))
+        {
+            return None;
+        }
+        self.turn(ui, i, ticks)
+    }
+
     /// Turns parameter `i` by `ticks` detents: one step for whole numbers and
     /// choices, 1/[`DETENTS`] of the range along its curve otherwise.
     fn turn(&mut self, ui: &mut Ui, i: usize, ticks: i32) -> Option<SynthAction> {
@@ -599,7 +614,11 @@ impl SynthPanel {
             _ => p.from_unit(p.to_unit(v) + ticks as f32 / DETENTS),
         };
         self.focus = Some(i);
-        self.set(ui, i, new)
+        let action = self.set(ui, i, new);
+        if let Some(w) = ui.get_mut::<SectionView>(TILES) {
+            w.follow_turn(i, p.to_unit(self.state.values[i]));
+        }
+        action
     }
 
     fn set(&mut self, ui: &mut Ui, i: usize, v: f32) -> Option<SynthAction> {
