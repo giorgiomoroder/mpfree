@@ -660,8 +660,8 @@ fn the_settings_are_a_panel_of_controls_under_a_full_width_wave() {
     let q = s.ui.rect_of(wave_tab::QLINKS[0]).unwrap();
     assert!(wave.w >= 1100, "{wave:?}");
     assert!(wave.right() < q.x);
-    assert_eq!(wave.h, 242);
-    assert_eq!((band.x, band.h), (wave.x, 268));
+    assert_eq!(wave.h, 210);
+    assert_eq!((band.x, band.h), (wave.x, 300));
     assert!(band.y > wave.bottom());
     let sound = s.ui.rect_of(sound_panel::SOUND).unwrap();
     assert_eq!(

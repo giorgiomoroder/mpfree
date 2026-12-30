@@ -36,6 +36,24 @@ pub struct WaveColumn {
     pub rms: f32,
 }
 
+impl WaveColumn {
+    /// Envelope of two channels over the same frames. Include both sets
+    /// of peaks and average their power so opposite polarities stay visible.
+    fn combined(self, other: Self) -> Self {
+        if self.max < self.min {
+            return other;
+        }
+        if other.max < other.min {
+            return self;
+        }
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+            rms: ((self.rms * self.rms + other.rms * other.rms) * 0.5).sqrt(),
+        }
+    }
+}
+
 /// Where a waveform's columns come from.
 pub trait Peaks: Send + Sync {
     fn frames(&self) -> u64;
@@ -361,6 +379,7 @@ enum Grab {
 /// [`EventKind::Frame`] (a tap on that frame).
 pub struct Waveform {
     peaks: Option<Arc<dyn Peaks>>,
+    combined_channels: bool,
     view: WaveView,
     markers: Vec<Marker>,
     region: Option<(u64, u64)>,
@@ -409,6 +428,7 @@ impl Waveform {
     pub fn new() -> Waveform {
         Waveform {
             peaks: None,
+            combined_channels: false,
             view: WaveView {
                 start: 0.0,
                 frames_per_px: 1.0,
@@ -445,6 +465,24 @@ impl Waveform {
 
     pub fn frames(&self) -> u64 {
         self.peaks.as_ref().map_or(0, |p| p.frames())
+    }
+
+    /// Show stereo as one full-height envelope. This applies across source
+    /// changes and leaves the audio, marker positions and zoom untouched.
+    pub fn set_combined_channels(&mut self, combined: bool) {
+        if self.combined_channels != combined {
+            self.combined_channels = combined;
+            self.changed();
+        }
+    }
+
+    /// The number of waveform traces on screen.
+    pub fn channel_lanes(&self) -> usize {
+        if self.combined_channels {
+            1
+        } else {
+            self.peaks.as_ref().map_or(1, |p| p.channels().clamp(1, 2))
+        }
     }
 
     pub fn view(&self) -> WaveView {
@@ -665,7 +703,7 @@ impl Waveform {
 
     fn lanes(&self, wave: Rect) -> Vec<Rect> {
         let wave = wave.inset_xy(0, 6);
-        let n = self.peaks.as_ref().map_or(1, |p| p.channels().clamp(1, 2)) as i32;
+        let n = self.channel_lanes() as i32;
         let gap = if n > 1 { 6 } else { 0 };
         let h = (wave.h - gap * (n - 1)) / n;
         (0..n)
@@ -804,6 +842,7 @@ impl Widget for Waveform {
             let (rs, re) = self
                 .region
                 .map_or((0.0, frames), |(a, b)| (a as f64, b as f64));
+            let combine = self.combined_channels && p.channels() > 1;
             for (ch, lane) in self.lanes(wave).into_iter().enumerate() {
                 let mid = lane.y + lane.h / 2;
                 let half = (lane.h / 2 - 2).max(1) as f32;
@@ -817,7 +856,11 @@ impl Widget for Waveform {
                         bend_through(&self.bend, f0),
                         bend_through(&self.bend, f0 + fpp),
                     );
-                    let c = p.column(ch, s0, s1.max(s0));
+                    let s1 = s1.max(s0);
+                    let mut c = p.column(ch, s0, s1);
+                    if combine {
+                        c = c.combined(p.column(1, s0, s1));
+                    }
                     if c.max < c.min {
                         continue;
                     }
@@ -903,6 +946,13 @@ impl Widget for Waveform {
 
         // Markers: a line down the wave and a tab in the strip.
         let mut tabs = Vec::with_capacity(self.markers.len());
+        // Give the single-trace editor larger lettering without moving
+        // the marker line, or taking height away from the waveform.
+        let (tab_px, padding) = if self.combined_channels {
+            (16.0, 12)
+        } else {
+            (13.0, 18)
+        };
         for i in 0..self.markers.len() {
             let m = &self.markers[i];
             let c = m
@@ -913,13 +963,13 @@ impl Widget for Waveform {
             if x >= wave.x && x <= wave.right() {
                 cx.canvas.fill_rect(Rect::new(x - 1, wave.y, 2, wave.h), c);
             }
-            let w = (cx.measure(FontId::Bold, 13.0, &m.label) + 18).max(24);
+            let w = (cx.measure(FontId::Bold, tab_px, &m.label) + padding).max(24);
             let tab = self.tab_rect(r, i, w);
             if let Some(tab) = tab {
                 cx.canvas.fill_round_rect(tab, t.round(6), c);
                 cx.text(
                     FontId::Bold,
-                    13.0,
+                    tab_px,
                     tab,
                     Align::Center,
                     t.ink_on(c),
@@ -1291,13 +1341,18 @@ impl Widget for WaveOverview {
             .fill_round_rect(b, t.round(6), t.accent.with_alpha(40));
         cx.canvas.stroke_round_rect(b, t.round(6), 2, t.accent);
         if !self.label.is_empty() {
-            let w = cx.measure(FontId::Sans, 11.0, &self.label) + 12;
-            let tag = Rect::new(r.right() - w - 4, r.y + 4, w, 16);
+            let (px, h) = if r.h >= 52 && r.w >= 250 {
+                (14.0, 20)
+            } else {
+                (11.0, 16)
+            };
+            let w = (cx.measure(FontId::Sans, px, &self.label) + 12).min((r.w - 8).max(0));
+            let tag = Rect::new(r.right() - w - 4, r.y + 4, w, h);
             cx.canvas
                 .fill_round_rect(tag, t.round(6), t.surface.with_alpha(220));
             cx.text(
                 FontId::Sans,
-                11.0,
+                px,
                 tag,
                 Align::Center,
                 t.text_dim,
@@ -1329,5 +1384,82 @@ impl Widget for WaveOverview {
         let span = self.shown.1 - self.shown.0;
         self.shown = (f as f64 - span / 2.0, f as f64 + span / 2.0);
         Some(EventKind::Frame(f))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Fonts, SoftCanvas};
+
+    const R: Rect = Rect::new(0, 0, 200, 200);
+
+    fn render(w: &Waveform) -> SoftCanvas {
+        let mut canvas = SoftCanvas::new(R.w, R.h);
+        w.paint(
+            &mut PaintCx {
+                canvas: &mut canvas,
+                theme: &Theme::dark(),
+                fonts: &mut Fonts::embedded(),
+            },
+            R,
+        );
+        canvas
+    }
+
+    #[test]
+    fn combined_wave_keeps_one_sided_peaks_and_opposite_polarities() {
+        let wave = Waveform::wave_rect(R);
+        let width = wave.w as usize;
+        // Two frames per pixel. First half: right side only, with an
+        // asymmetric transient. Second half: equal and opposite levels.
+        let mut data = [0., 1., 0., -0.25].repeat(width / 2);
+        data.extend([0.8, -0.8, 0.8, -0.8].repeat(width / 2));
+        let mut w = Waveform::new();
+        w.set_peaks(
+            Some(Arc::new(RawPeaks::new(data.into(), 2).unwrap())),
+            wave.w,
+        );
+        assert_eq!(w.channel_lanes(), 2);
+        w.set_combined_channels(true);
+        assert_eq!(w.channel_lanes(), 1);
+        let c = render(&w);
+        let t = Theme::dark();
+        let rms = t.accent.mix(t.text, 0.35);
+        let mid = wave.y + wave.h / 2;
+        let y = |v: f32| mid - (v * (wave.h / 2 - 8) as f32).round() as i32;
+        // Right-only RMS over all four samples is approximately 0.515.
+        assert_eq!(c.pixel(50, y(0.9)), t.accent);
+        assert_eq!(c.pixel(50, y(0.6)), t.accent);
+        assert_eq!(c.pixel(50, y(0.4)), rms);
+        assert_eq!(c.pixel(50, y(-0.4)), t.surface);
+        assert_eq!(c.pixel(150, y(0.7)), rms);
+        assert_eq!(c.pixel(150, y(-0.7)), rms);
+    }
+
+    #[test]
+    fn combined_mode_keeps_mono_pixels_and_zoom_intact() {
+        let width = Waveform::wave_rect(R).w;
+        let data = [-0.75, 0.2, 1., -0.1].repeat(width as usize);
+        let mut w = Waveform::new();
+        w.set_peaks(
+            Some(Arc::new(RawPeaks::new(data.into(), 1).unwrap())),
+            width,
+        );
+        let view = WaveView {
+            start: 80.,
+            frames_per_px: 2.,
+        };
+        w.set_view(view, width);
+        let before = render(&w);
+        w.set_combined_channels(true);
+        let after = render(&w);
+        assert_eq!(w.channel_lanes(), 1);
+        assert_eq!(w.view(), view);
+        for y in 0..R.h {
+            for x in 0..R.w {
+                assert_eq!(before.pixel(x, y), after.pixel(x, y));
+            }
+        }
     }
 }

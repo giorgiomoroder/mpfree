@@ -87,6 +87,7 @@ pub struct PadBar {
     pub stepper: Option<BarStepper>,
     /// The current value above the hand while holding a panel control.
     pub held_readout: Option<String>,
+    roomier: bool,
     /// Each finger down on the stepper: it acts when one lifts still on
     /// the part it landed on (layout spec 1a).
     press: Fingers<Press>,
@@ -173,8 +174,14 @@ impl PadBar {
             layer_on: 0,
             stepper: None,
             held_readout: None,
+            roomier: false,
             press: Fingers::new(),
         }
+    }
+
+    pub(crate) fn roomier(mut self) -> Self {
+        self.roomier = true;
+        self
     }
 
     /// The title and subtitle's room: right of the swatch, up to the
@@ -343,14 +350,13 @@ impl PadBar {
                 Some(_) => format!(" · {}", self.subtitle),
                 None => self.subtitle.clone(),
             };
-            x += cx.text(
-                FontId::Sans,
-                t.size_small,
-                rest(x),
-                Align::Left,
-                t.text_dim,
-                &words,
-            );
+            // Keep the space reserved for kit notes and storage warnings.
+            let size = if self.roomier && self.kit_note.is_none() && self.warning.is_none() {
+                panel::fit(cx, FontId::Sans, 16.0, t.size_small, &words, bottom.w)
+            } else {
+                t.size_small
+            };
+            x += cx.text(FontId::Sans, size, rest(x), Align::Left, t.text_dim, &words);
         }
         if let Some(warning) = &self.warning {
             let words = match x > bottom.x {
@@ -449,9 +455,15 @@ impl Widget for PadBar {
         );
         let (top, bottom) = text.take_top(text.h / 2 + 2);
         let held = self.held_readout.as_deref();
+        let px = match held {
+            Some(value) if self.roomier => {
+                panel::fit(cx, FontId::Bold, 24.0, t.size_title + 1.0, value, top.w)
+            }
+            _ => t.size_title + 1.0,
+        };
         cx.text(
             FontId::Bold,
-            t.size_title + 1.0,
+            px,
             top,
             Align::Left,
             if held.is_some() { t.accent } else { t.text },
@@ -796,8 +808,8 @@ impl Widget for ToolStrip {
                 t.text_dim
             };
             cx.text(
-                if on { FontId::Bold } else { FontId::Sans },
-                t.size_body,
+                FontId::Bold,
+                t.size_body.max(19.0),
                 tr,
                 Align::Center,
                 color,
@@ -867,6 +879,7 @@ pub struct KnobCard {
     /// A finger on the card: where it went down (or the last detent), and
     /// whether it has turned the knob yet.
     drag: Option<(i32, bool)>,
+    roomier: bool,
 }
 
 /// The knob's arc: from 135° (down-left) round 270° to 45° (down-right).
@@ -887,6 +900,7 @@ impl KnobCard {
             enabled: true,
             why: String::new(),
             drag: None,
+            roomier: false,
         }
     }
 
@@ -894,6 +908,12 @@ impl KnobCard {
     pub fn on(mut self, knob: usize, scope: &str) -> KnobCard {
         self.knob = knob;
         self.scope = scope.to_string();
+        self
+    }
+
+    /// Use more of the card for the waveform's marker positions.
+    pub(crate) fn roomier(mut self) -> Self {
+        self.roomier = true;
         self
     }
 
@@ -928,11 +948,16 @@ impl KnobCard {
         } else {
             col
         };
-        let rest = qlink::card_head(cx, qlink::card_inner(r), self.knob, self.job(), number, ink);
+        let inner = if self.roomier {
+            r.inset_xy(8, 5)
+        } else {
+            qlink::card_inner(r)
+        };
+        let rest = qlink::card_head(cx, inner, self.knob, self.job(), number, ink);
         let (ring, sub) = if self.sub.is_empty() {
             (rest, None)
         } else {
-            let (sub, ring) = rest.take_bottom(16);
+            let (sub, ring) = rest.take_bottom(if self.roomier { 18 } else { 16 });
             (ring, Some(sub))
         };
         let d = ring.h.min(ring.w - 10).max(20);
@@ -947,7 +972,11 @@ impl KnobCard {
             "—"
         };
         // A long value ("12 of 15") a size smaller, to stay inside the ring.
-        let px = qlink::fitting(cx, value, vr.w - 6);
+        let px = if self.roomier {
+            panel::fit(cx, FontId::Bold, 20.0, 14.0, value, vr.w - 6)
+        } else {
+            qlink::fitting(cx, value, vr.w - 6)
+        };
         cx.text(
             FontId::Bold,
             px,
@@ -957,9 +986,14 @@ impl KnobCard {
             value,
         );
         if let (Some(sub), true) = (sub, self.enabled) {
+            let size = if self.roomier {
+                panel::fit(cx, FontId::Sans, 16.0, t.size_small, &self.sub, sub.w)
+            } else {
+                t.size_small
+            };
             cx.text(
                 FontId::Sans,
-                t.size_small,
+                size,
                 sub,
                 Align::Center,
                 t.text_dim,
@@ -1667,6 +1701,7 @@ pub struct ButtonRow {
     /// Why each faint button is faint, for the hint line (Jay, 13 Nov:
     /// faint controls say why); empty for none.
     pub why: Vec<String>,
+    roomier: bool,
 }
 
 const BUTTON_GAP: i32 = 8;
@@ -1678,7 +1713,14 @@ impl ButtonRow {
             enabled: vec![true; labels.len()],
             primary: None,
             why: Vec::new(),
+            roomier: false,
         }
+    }
+
+    /// Larger action labels on the Sample toolbar.
+    pub(crate) fn roomier(mut self) -> Self {
+        self.roomier = true;
+        self
     }
 
     /// Why button `i` is faint, if it is and there is a reason.
@@ -1736,14 +1778,12 @@ impl Widget for ButtonRow {
             } else {
                 t.text_faint
             };
-            cx.text(
-                FontId::Bold,
-                t.size_body - 1.0,
-                b,
-                Align::Center,
-                color,
-                label,
-            );
+            let size = if self.roomier {
+                panel::fit(cx, FontId::Bold, 19.0, t.size_body - 1.0, label, b.w - 10)
+            } else {
+                t.size_body - 1.0
+            };
+            cx.text(FontId::Bold, size, b, Align::Center, color, label);
         }
     }
 

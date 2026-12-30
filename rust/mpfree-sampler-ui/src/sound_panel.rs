@@ -336,14 +336,14 @@ impl SoundPanel {
         };
         let items = (1..=body.len())
             .zip(&body)
-            .map(|(k, (_, _, labelled))| {
+            .map(|(k, (_, control, labelled))| {
                 let mut item = Item::new(k);
                 item.label = *labelled;
                 if self.roomier {
-                    match self.part.rows().get(k - 1) {
-                        Some(Row::Wow) => item.caption = Some("Wow/flutter"),
-                        Some(Row::Vintage) => item.label = true,
-                        _ => {}
+                    // A pad without a sound also uses selectors as placeholders.
+                    item.beside_knobs = matches!(control.look, Look::Chip | Look::Toggle(_));
+                    if self.part.rows().get(k - 1) == Some(&Row::Wow) {
+                        item.caption = Some("Wow/flutter");
                     }
                 }
                 item
@@ -376,12 +376,9 @@ impl SoundPanel {
             ),
             None => "Sound".into(),
         };
-        let (width, parts) = if self.roomier {
-            (ROOMIER_WIDTH, Item::new(PARTS_ROW).high(52))
-        } else {
-            (WIDTH, Item::new(PARTS_ROW))
-        };
-        let mut section = Section::new(&title, width, vec![vec![parts], items]).note(&note);
+        let width = if self.roomier { ROOMIER_WIDTH } else { WIDTH };
+        let mut section =
+            Section::new(&title, width, vec![vec![Item::new(PARTS_ROW)], items]).note(&note);
         if self.roomier {
             section.set_roomier();
         }
@@ -413,7 +410,64 @@ fn compact(c: Control) -> Control {
 mod tests {
     use super::*;
     use crate::{panel, sample};
-    use mpfree_ui::{Fonts, Rect, Theme, Touch};
+    use mpfree_sampler::model::FilterKind;
+    use mpfree_ui::{Fonts, PaintCx, Rect, SoftCanvas, Theme, Touch, Widget};
+
+    #[test]
+    fn roomier_sound_shows_whole_names_and_keeps_selector_values_clear_of_both_buttons() {
+        let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
+        let mut sound = SoundPanel::add(&mut ui);
+        let (project, view) = sample::project();
+        let mut state = PlayState::from_project(&project, sample::PAD, |_| view.clone()).unwrap();
+        state.settings.filter.kind = FilterKind::BandPass;
+        sound.set_roomier(&mut ui, true);
+        sound.update(&mut ui, Some(state));
+        let r = Rect::new(0, 0, ROOMIER_WIDTH, 300);
+        let mut fonts = Fonts::embedded();
+        fonts.log_text(true);
+        for part in Part::ALL {
+            sound.open(&mut ui, part);
+            let list = ui.get_mut::<SettingList>(SOUND).unwrap();
+            list.paint(
+                &mut PaintCx {
+                    canvas: &mut SoftCanvas::new(r.w, r.h),
+                    fonts: &mut fonts,
+                    theme: &Theme::dark(),
+                },
+                r,
+            );
+            let drawn = fonts.take_text();
+            assert!(
+                drawn.iter().all(|d| !d.text.contains('…')),
+                "{part:?}: {drawn:?}"
+            );
+            if !matches!(part, Part::Filter | Part::Movement) {
+                continue;
+            }
+            let cell = list.control_rect(r, 1).unwrap();
+            let targets = list.targets(r);
+            for (id, delta) in [("less", -1), ("more", 1)] {
+                let button = targets.iter().find(|t| t.index == 1 && t.id == id).unwrap();
+                assert!(button.rect.w >= 48 && button.rect.h >= 60);
+                assert_eq!(cell.intersect(button.rect), button.rect);
+                let (x, y) = button.centre();
+                assert_eq!(
+                    list.touch(1, Touch::Down, x, y, r),
+                    Some(EventKind::Step { index: 1, delta })
+                );
+                assert_eq!(list.touch(1, Touch::Up, x, y, r), None);
+            }
+            let value = drawn
+                .iter()
+                .find(|d| d.text == list.rows[1].value && cell.intersect(d.rect) == d.rect)
+                .unwrap();
+            assert!(value.px >= 16.0);
+            assert_eq!(
+                list.touch(1, Touch::Down, value.rect.x + 1, value.rect.y + 1, r),
+                Some(EventKind::Select(1))
+            );
+        }
+    }
 
     #[test]
     fn roomier_pitch_keeps_held_names_and_centres_the_vintage_switch() {
@@ -432,10 +486,10 @@ mod tests {
         assert!(section.note.is_empty());
         assert_eq!(section.lines[1][1].caption, Some("Wow/flutter"));
         let names: Vec<_> = list.rows.iter().map(|s| s.name.clone()).collect();
-        let r = Rect::new(12, 40, ROOMIER_WIDTH, 268);
+        let r = Rect::new(12, 40, ROOMIER_WIDTH, 300);
         let places = panel.place(r, &list.controls);
-        assert!(places[0].options.iter().all(|b| b.h == 52));
-        assert!(places[1..].iter().all(|p| p.rect.h == 112));
+        assert!(places[0].options.iter().all(|b| b.h == 60));
+        assert!(places[1..].iter().all(|p| p.rect.h == 130));
         let wow = places[2].rect;
         let held = panel::held(panel, &list.controls, &names, (wow.x + 4, wow.y + 4), r).unwrap();
         assert_eq!(held.label, "Wow & flutter");

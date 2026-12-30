@@ -1,5 +1,6 @@
 //! Exercise the Sample page through its visible touch targets and the data wheel.
 use super::*;
+use mpfree_sampler::model::ChannelPick;
 use mpfree_sampler_ui::{
     recorder::{Recorder, KEEP, RECORDER},
     sample::{feed_input, PAD},
@@ -8,6 +9,7 @@ use mpfree_sampler_ui::{
     wave_tab::{Row, Tool, OPTIONS, OVERVIEW, RECORD_BUTTON, REGION, TOOLS, WAVE},
     widgets::SettingList,
 };
+use mpfree_ui::wave::Waveform;
 
 fn picture(p: &mut Player, name: &str) {
     if let Some(dir) = std::env::var_os("MPFREE_ROOMIER_PICTURES") {
@@ -39,6 +41,55 @@ fn rows<'a>(p: &'a Player, name: &str) -> &'a SettingList {
 }
 
 #[test]
+fn combined_trim_keeps_stereo_and_drags_start_in_source_frames() {
+    let mut p = sample_sampler(Fonts::embedded());
+    let kit = p.sample.project(0).unwrap();
+    let mut expected = kit.pad(PAD).unwrap().clone();
+    let region = &expected.layers[0].region;
+    let source = kit.source(region.source).unwrap().clone();
+    assert_eq!(source.channels(), 2);
+    assert_eq!(region.channels, ChannelPick::Stereo);
+    assert_eq!(p.ui.get::<Waveform>(WAVE).unwrap().channel_lanes(), 1);
+
+    // Routing remains an explicit choice. The combined picture alone
+    // must never select a mono mix.
+    tap(&mut p, OPTIONS, "button", 0);
+    for pick in [
+        ChannelPick::MonoSum,
+        ChannelPick::Left,
+        ChannelPick::Right,
+        ChannelPick::Stereo,
+    ] {
+        tap(&mut p, REGION, "more", Row::Channels.index());
+        assert_eq!(p.sample.state().unwrap().region.channels, pick);
+        assert_eq!(p.ui.get::<Waveform>(WAVE).unwrap().channel_lanes(), 1);
+    }
+    tap(&mut p, REGION, "less", Row::Snap.index());
+    assert_eq!(rows(&p, REGION).rows[Row::Snap.index()].value, "Off");
+    tap(&mut p, OPTIONS, "button", 0);
+    assert_eq!(p.sample.project(0).unwrap().pad(PAD), Some(&expected));
+
+    // Waveform marker hit boxes come from the painted tabs. Drag START
+    // a quarter of the way across the full view with snapping off.
+    let (w, h) = p.ui.size();
+    p.ui.paint(&mut mpfree_ui::SoftCanvas::new(w, h));
+    let (x, y) = target(&p, WAVE, "marker", 0).centre();
+    let wave = Waveform::wave_rect(p.ui.rect_of(WAVE).unwrap());
+    let dx = wave.w / 4;
+    let frame = (source.frames() as f64 * f64::from(dx) / f64::from(wave.w)).round() as u64;
+    p.touch(1, Touch::Down, x, y);
+    p.touch(1, Touch::Move, wave.x + dx, y);
+    p.touch(1, Touch::Up, wave.x + dx, y);
+    expected.layers[0].region.start = frame;
+    let kit = p.sample.project(0).unwrap();
+    assert_eq!(kit.pad(PAD), Some(&expected));
+    assert!(kit.source(source.id()).unwrap().same_sound(&source));
+    let wave = p.ui.get::<Waveform>(WAVE).unwrap();
+    assert_eq!(wave.frames(), source.frames());
+    assert_eq!(wave.markers()[0].frame, frame);
+}
+
+#[test]
 fn trim_sound_tabs_and_tune_work_by_touch_and_wheel_after_a_pad_hit() {
     let mut p = sample_sampler(Fonts::embedded());
     let mut app = sample_app();
@@ -53,7 +104,10 @@ fn trim_sound_tabs_and_tune_work_by_touch_and_wheel_after_a_pad_hit() {
         picture(&mut p, &part.label().to_lowercase());
     }
     tap(&mut p, SOUND, "choice", 2);
-    tap(&mut p, SOUND, "knob", 1);
+    let (x, y) = target(&p, SOUND, "knob", 1).centre();
+    p.touch(1, Touch::Down, x, y);
+    picture(&mut p, "tune-held");
+    p.touch(1, Touch::Up, x, y);
     for a in p.take_actions() {
         match a {
             FromUi::SampleEditing(edit) => app.set_sample_editing(edit),
@@ -198,6 +252,7 @@ fn trim_recorder_expands_and_keeps_stop_in_reach_while_recording() {
     p.tick(0.033);
     tests::rec_desk(&mut p, &mut arm, &now);
     assert!(p.ui.get::<Recorder>(RECORDER).unwrap().view.recording);
+    assert_eq!(p.ui.get::<Waveform>(WAVE).unwrap().channel_lanes(), 1);
     assert!(!target(&p, OPTIONS, "button", 0).enabled);
     assert!(!target(&p, RECORD_BUTTON, "button", 0).enabled);
     assert_eq!(target(&p, RECORDER, "rec", 0).label, "Stop");
@@ -208,6 +263,16 @@ fn trim_recorder_expands_and_keeps_stop_in_reach_while_recording() {
     p.tick(0.033);
     tests::rec_desk(&mut p, &mut arm, &now);
     assert!(!p.ui.get::<Recorder>(RECORDER).unwrap().view.recording);
+    let take = p.sample.project(0).unwrap().take(0).unwrap();
+    let region = &take.layers[0].region;
+    assert_eq!(region.channels, ChannelPick::Stereo);
+    let source = p.sample.project(0).unwrap().source(region.source).unwrap();
+    assert_eq!(source.channels(), 2);
+    // The test input has different left and right levels.
+    let data = source.data();
+    assert!((0..data.len())
+        .step_by(2)
+        .any(|i| data.get(i) != data.get(i + 1)));
 }
 
 #[test]

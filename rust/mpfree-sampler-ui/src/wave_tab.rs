@@ -85,12 +85,12 @@ pub const RECORD_BUTTON: &str = "smp-record-btn";
 /// wave for the recorder controls. The waveform width and zoom stay put.
 pub const LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
                           row(col(row(smp-tools:384, smp-overview:*, smp-options-btn:146, smp-record-btn:148):60, \
-                          smp-wave:*, row(smp-region:*, smp-sound:460):268):*, \
+                          smp-wave:*, row(smp-region:*, smp-sound:460):300):*, \
                           col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
 
 const RECORD_LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
                             row(col(row(smp-tools:384, smp-keep:*, smp-options-btn:146, smp-record-btn:148):60, \
-                            smp-recorder:64, smp-wave:*, row(smp-region:*, smp-sound:460):268):*, \
+                            smp-recorder:64, smp-wave:*, row(smp-region:*, smp-sound:460):300):*, \
                             col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
 
 // The other tools need the wider settings panel. Keep their tools strip
@@ -782,9 +782,11 @@ impl WaveTab {
     /// and `hint` first) and shows `st`.
     pub fn add(ui: &mut Ui, name: &str, st: &WaveState) -> Result<WaveTab, String> {
         crate::send::add(ui);
-        ui.add(BAR, PadBar::new(&[]));
+        ui.add(BAR, PadBar::new(&[]).roomier());
         ui.add(OVERVIEW, WaveOverview::new());
-        ui.add(WAVE, Waveform::new());
+        let mut wave = Waveform::new();
+        wave.set_combined_channels(true);
+        ui.add(WAVE, wave);
         ui.add(REGION, SettingList::new("Region"));
         // The marks' colours: Start and End, Loop start and Loop end.
         let colors = [
@@ -797,15 +799,16 @@ impl WaveTab {
             ui.add(
                 QLINKS[k],
                 KnobCard::new(&format!("Q-Link {} · {}", k + 1, m.label()), colors[k])
-                    .on(k, "Wave"),
+                    .on(k, "Wave")
+                    .roomier(),
             );
         }
         ui.add(crate::recorder::KEEP, crate::recorder::KeepCard::new());
         let labels: Vec<&str> = Tool::ALL.iter().map(|t| t.label()).collect();
         ui.add(TOOLS, ToolStrip::new(&labels));
         ui.add(RECORDER, Recorder::new());
-        ui.add(OPTIONS, ButtonRow::new(&["Options"]));
-        ui.add(RECORD_BUTTON, ButtonRow::new(&["Recorder"]));
+        ui.add(OPTIONS, ButtonRow::new(&["Options"]).roomier());
+        ui.add(RECORD_BUTTON, ButtonRow::new(&["Recorder"]).roomier());
         let mut sound = SoundPanel::add(ui);
         sound.set_roomier(ui, true);
         ui.add_page(name, LAYOUT)?;
@@ -918,6 +921,9 @@ impl WaveTab {
             self.slice.leave();
         }
         self.tool = tool;
+        if let Some(wave) = ui.get_mut::<Waveform>(WAVE) {
+            wave.set_combined_channels(tool == Tool::Trim);
+        }
         self.gesture = None;
         if let Some(list) = ui.get_mut::<SettingList>(REGION) {
             list.selected = 0;
@@ -2985,6 +2991,29 @@ mod tests {
                 !s.tab.options_open()
             );
         }
+    }
+
+    #[test]
+    fn trim_uses_one_trace_for_stereo_and_live_takes_without_resetting_zoom() {
+        let mut s = wave_sample(Fonts::embedded()).unwrap();
+        let lanes = |ui: &Ui| ui.get::<Waveform>(WAVE).unwrap().channel_lanes();
+        let wave = s.ui.rect_of(WAVE).unwrap();
+        assert_eq!(wave.h, 210);
+        assert_eq!(s.state.source.peaks.channels(), 2);
+        assert_eq!(lanes(&s.ui), 1);
+        s.tab.wheel(&mut s.ui, &s.state, 3);
+        let zoom = s.tab.view(&s.ui).unwrap();
+        for tool in [Tool::Slice, Tool::Warp, Tool::Grain, Tool::Trim] {
+            s.tab.set_tool(&mut s.ui, &s.state, tool);
+            assert_eq!(lanes(&s.ui), if tool == Tool::Trim { 1 } else { 2 });
+            assert_eq!(s.ui.rect_of(WAVE).unwrap().w, wave.w);
+            assert_eq!(s.tab.view(&s.ui), Some(zoom));
+        }
+        let mut take = crate::live_take::LiveTake::new();
+        take.update(&[0.0, 0.8, -0.4, 0.4]);
+        s.tab.show_live(&mut s.ui, &take, 128, None, "Take", "");
+        assert_eq!(s.ui.rect_of(WAVE).unwrap().h, 134);
+        assert_eq!(lanes(&s.ui), 1);
     }
 
     #[test]

@@ -161,6 +161,8 @@ The pad's name at the top left of every Sample page has a dotted line under it: 
 
 ## Wave: trim, loop and sound
 
+**Trim** draws one waveform for a stereo sample, including while recording. The display shows peaks from both channels, so you can see a hit on either side. Audio and recordings stay stereo unless you change their channel settings. Pick **Slice**, **Warp** or **Grain** to see the left and right waveforms separately.
+
 {{shot: sample-zoomed | The Wave page zoomed in 9.3 times on the loop's start: the overview over the wave outlines the part showing, and Q-Link 3 (Loop start) is lit while it moves the marker.}}
 
 The **Wave** page shows the sample across the screen. Set where it **starts** and **ends**, and where its **loop** starts and ends, with the four Q-Links, or rest a finger on a marker's tab and turn the data wheel: it moves a screen pixel a turn, or one frame at a time with **SHIFT** (see [Hold and turn](../getting-started/the-screen.md#hold-and-turn)). Hold **SHIFT** and press **+** to zoom in, **SHIFT + –** to zoom out (with every tool); the card beside the strip at the top says how far in you are. Tap the wave to hear it.
