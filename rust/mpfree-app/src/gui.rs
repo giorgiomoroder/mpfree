@@ -12072,6 +12072,10 @@ impl Player {
         if self.timed {
             return;
         }
+        // STOP also closes Sample Recall. Unwind these sheets first so
+        // their dismissal cannot restore a page over the exit dialog.
+        self.close_recall();
+        self.close_eject();
         self.close_numpad();
         if self.history.is_some() {
             self.close_history();
@@ -18959,6 +18963,11 @@ impl Player {
         if self.ui.page() == page {
             return true;
         }
+        // A background layout change or another pop-up must not take
+        // the screen while the power card owns the wheel and touches.
+        if self.power.is_some() && page != crate::power::PAGE {
+            return false;
+        }
         if !self.ui.pages().iter().any(|p| p == page) {
             return false;
         }
@@ -19135,6 +19144,12 @@ impl Player {
     }
 
     fn show_view(&mut self, v: View) {
+        // STOP and releasing SHIFT both refresh the underlying Play or
+        // Steps layout. Leave the exit card visible until it closes.
+        // Explicit navigation already goes through power_input first.
+        if self.power.is_some() {
+            return;
+        }
         if v != View::Browser {
             self.leave_preset_picker();
             self.leave_xy_browse();
@@ -40302,6 +40317,96 @@ mod tests {
         p.apply(ToUi::Rows(RowKey::Editing(true)));
         assert_eq!(p.page(), sample_page::PAGE);
         assert!((bpm(&p) - (before + 0.3)).abs() < 0.001, "{}", bpm(&p));
+    }
+
+    #[test]
+    fn launcher_shift_stop_keeps_the_exit_card_visible_on_play_and_steps() {
+        use crate::app::{App, Effect};
+        use crate::power::{Action, PowerCard, Step, CARD, PAGE};
+        use mpfree_controller::mpc_one::button::{SHIFT, STOP};
+
+        // As in player_session, send the exit request before draining
+        // STOP's effects. StopSounds sends LetGo on the actual device.
+        let chord = |p: &mut Player, app: &mut App| {
+            apply_effects(p, app.button(SHIFT, true, 0.0));
+            assert!(app.shift_held() && p.status.shift);
+            let effects = app.button(STOP, true, 0.1);
+            p.apply(ToUi::PowerPress);
+            assert_eq!(p.page(), PAGE);
+            assert!(effects.iter().any(|e| matches!(e, Effect::StopSounds)));
+            assert!(effects
+                .iter()
+                .any(|e| matches!(e, Effect::Status(s) if s.shift)));
+            for e in effects {
+                match e {
+                    Effect::StopSounds => p.apply(ToUi::LetGo),
+                    e => apply_effects(p, vec![e]),
+                }
+            }
+            assert_eq!(p.page(), PAGE, "STOP status covered the card");
+            apply_effects(p, app.button(STOP, false, 0.2));
+            apply_effects(p, app.button(SHIFT, false, 0.3));
+            assert!(!p.status.shift);
+            assert_eq!(p.page(), PAGE, "SHIFT release covered the card");
+            let card = p.ui.get::<PowerCard>(CARD).unwrap();
+            assert_eq!(card.buttons()[card.picked].1, "Return to Akai");
+            assert!(p.take_actions().contains(&FromUi::Overlay(true)));
+            app.set_overlay(true);
+        };
+
+        for view in [View::Play, View::Sequencer] {
+            let mut app = App::new(44_100, false);
+            let mut p = sample_player(Fonts::embedded());
+            p.enable_launcher();
+            apply_effects(&mut p, app.open_tab(view));
+            assert!(p.ready && p.play_frame());
+            assert_eq!(p.play.view == PlayView::Beats, view == View::Sequencer);
+            let back = p.page().to_string();
+            p.take_actions();
+
+            chord(&mut p, &mut app);
+            apply_effects(&mut p, app.wheel(-1));
+            apply_effects(&mut p, app.wheel_push());
+            assert_eq!(p.page(), back);
+            let actions = p.take_actions();
+            assert!(actions.contains(&FromUi::Overlay(false)));
+            assert!(!actions.contains(&FromUi::ReturnToAkai));
+            app.set_overlay(false);
+
+            chord(&mut p, &mut app);
+            let card = p.ui.get::<PowerCard>(CARD).unwrap();
+            let button = card.button_rects(p.ui.rect_of(CARD).unwrap())[card.picked];
+            let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+            p.touch(9, Touch::Down, x, y);
+            p.touch(9, Touch::Up, x, y);
+            assert!(p.take_actions().contains(&FromUi::ReturnToAkai));
+            assert_eq!(
+                p.ui.get::<PowerCard>(CARD).unwrap().step,
+                Some(Step::Going(Action::ReturnToAkai))
+            );
+        }
+    }
+
+    #[test]
+    fn launcher_exit_unwinds_recall_and_restores_the_underlying_tab() {
+        use crate::app::RecallKey;
+        use mpfree_sampler_ui::sample::{PAD, RATE};
+        let mut p = sample_sampler(Fonts::embedded());
+        p.enable_launcher();
+        let (_feed, input) =
+            mpfree_sampler::record::input16(crate::sample_page::SCREEN_RECALL_SECONDS, RATE);
+        p.apply(ToUi::SampleRecall(Box::new(input)));
+        p.apply(ToUi::Show(View::Arrange));
+        let back = p.page().to_string();
+        p.apply(ToUi::Recall(RecallKey::Open { pad: PAD }));
+        assert_eq!(p.page(), mpfree_sampler_ui::recall::PAGE);
+        p.apply(ToUi::PowerPress);
+        p.apply(ToUi::Recall(RecallKey::Close));
+        assert_eq!(p.page(), crate::power::PAGE);
+        assert!(!p.switch_page(&back));
+        p.apply(ToUi::PowerPress);
+        assert_eq!(p.page(), back);
+        assert!(p.recall.is_none());
     }
 
     #[test]
