@@ -908,6 +908,7 @@ impl Desk<'_> {
             | gui::FromUi::Export(_)
             // Controller mode's chip: the I/O model and MIDI out's.
             | gui::FromUi::ControllerOff
+            | gui::FromUi::ReturnToAkai
             // The Q-Links' values, for MIDI Follow's Send values back.
             | gui::FromUi::QLinkValues(_)
             // Your XY layouts: the loop names each setting (xy_song.rs).

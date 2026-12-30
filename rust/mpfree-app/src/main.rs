@@ -32,6 +32,9 @@
 //!                      the loop and fades of the pad last hit, Q-Links 1-4 on
 //!                      the markers; Chop: slices put on the kit's pads; edits
 //!                      stay in memory); STOP ends it
+//!   app --launcher --data DIR [--kits FILE]
+//!                      untimed on MPC OS, with a private project library.
+//!                      SHIFT + STOP offers to save and return to Akai.
 //!   app [--gain-db G] [--kits FILE] [--keep-screen] [--data DIR] [--sound-cores MODE]
 //!       [--time-thread]
 //!                      the same pad player as a program that starts at power-on
@@ -347,6 +350,8 @@ struct Options {
     /// for the system to act on (the stick's root path unit). Without it
     /// the button is not read.
     power_request: Option<PathBuf>,
+    /// Running from the Mode menu under Akai's OS, not the boot stick.
+    launcher: bool,
     /// A workflow script (`play` only; script.rs): the app plays its steps
     /// by itself, as the device round's scripted runs do, and the run lasts
     /// as long as the script. Read in `main`, into `workflow`.
@@ -410,6 +415,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         time_thread: false,
         gpu_screen: None,
         power_request: None,
+        launcher: false,
         script: None,
         workflow: None,
     };
@@ -432,6 +438,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     .parse()
                     .map_err(|_| "--seconds needs a whole number".to_string())?
             }
+            "--launcher" => o.launcher = true,
             "--keepalive" => o.keepalive = true,
             "--gain-db" => {
                 let db: f32 = value()?
@@ -506,6 +513,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                 .to_string(),
         );
     }
+    if o.launcher && (o.command != "app" || o.data.is_none() || o.power_request.is_some()) {
+        return Err("--launcher requires app --data DIR without --power-request".into());
+    }
     let max = if o.command == "play" {
         PLAY_MAX_SECONDS
     } else {
@@ -575,7 +585,10 @@ struct Out {
 
 impl Out {
     fn new(o: &Options, heading: &str, use_screen: bool) -> Out {
-        let report = fs::create_dir_all(REPORT_DIR).ok().and_then(|_| {
+        // An open-ended launcher session should not grow a second RAM
+        // copy of every controller event. Its screen logs a short summary.
+        let report = (!o.launcher).then_some(()).and_then(|_| {
+            fs::create_dir_all(REPORT_DIR).ok()?;
             OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -4230,6 +4243,9 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
                 fb = Some(f);
                 break;
             }
+            Err(e) if o.launcher && start.elapsed() >= fb_wait => {
+                return Err(format!("launcher needs a working screen ({e})"));
+            }
             Err(e) if start.elapsed() >= fb_wait => {
                 out.say(&format!("screen: not used ({e})"));
                 break;
@@ -4264,6 +4280,9 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
     // A scripted run is the app as a musician has it (STOP stops, it
     // doesn't end the run); only its length is the script's.
     let mut player = gui::Player::new(fonts, size, timed && o.workflow.is_none(), backdrop);
+    if o.launcher {
+        player.enable_launcher();
+    }
     // A scripted run asks for the SD card's write window only if its
     // script needs sd-card: otherwise its takes stay in its data folder and
     // the card opens read-only (script.rs, SD_CARD).
@@ -4303,7 +4322,11 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
             Err(e) => out.say(&format!("power button: not read ({e})")),
         }
     } else {
-        out.say("power button: not read (no --power-request); hold it to switch off");
+        if o.launcher {
+            out.say("launcher: SHIFT + STOP to return to Akai, SHIFT + BROWSE to save");
+        } else {
+            out.say("power button: not read (no --power-request); hold it to switch off");
+        }
     }
     // The screen thread starts before this thread asks for real-time priority,
     // so it keeps normal priority.
@@ -4329,7 +4352,7 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
     )
     .map_err(|e| format!("screen thread: {e}"))?;
     out.sink = Some(to_ui.clone());
-    if !timed {
+    if !timed && !o.launcher {
         let kernel = follow_kernel(to_ui.clone());
         follow_journal(to_ui.clone(), kernel);
     }
@@ -4342,7 +4365,7 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
             detail: e.clone(),
         });
         out.show(gui::ToUi::Event(format!("STOP: {e}")));
-        if !timed {
+        if !timed && !o.launcher {
             // Keep the screen: the error stays up and the console is a tap away.
             // The power switch is the way out, as for the whole test build.
             out.note(&format!("STOP: {e}"));
@@ -10553,7 +10576,20 @@ fn player_session(
     // 0. The first start on a stick the USB creator made: the eMMC backup,
     // then the MPC's own kits and samples from it (setup.rs), saved as each
     // step ends.
-    let akai_kits = first_start(o, out, timed, &store);
+    let akai_kits = if o.launcher {
+        // No stick setup, disk backup or factory content import on MPC OS.
+        let dir = o.data.as_deref().ok_or("launcher needs a data folder")?;
+        if !store.saves()
+            || !fs::read_to_string(dir.join("FORMAT"))
+                .is_ok_and(|s| s.trim() == mpfree_store::FORMAT)
+        {
+            return Err("MPFree storage unavailable. Check the data folder and free space.".into());
+        }
+        mpfree_library::Library::at(dir).map_err(|e| format!("opening project library: {e}"))?;
+        None
+    } else {
+        first_start(o, out, timed, &store)
+    };
     // 1. Kits: the MPC's own (from the first start), then MPFree's.
     progress(out, 1, "Loading drum kits", "Reading the kits file", 0.02);
     let own = load_kits(&o.kits, &mut |done, total| {
@@ -10919,7 +10955,9 @@ fn player_session(
     // a plugin keeps for itself goes on the data partition.
     let (found_plugins, notes) = plugins::scan(
         plugins::program(&plugins::app_path()).with_home(&plugins::home(&store)),
-        o.data.as_deref(),
+        // A launcher runs with elevated rights on a network-shareable drive.
+        // Keep the built-in instruments and skip native plugins on that drive.
+        o.data.as_deref().filter(|_| !o.launcher),
     );
     for line in notes {
         out.say(&line);
@@ -11613,6 +11651,11 @@ fn player_session(
                 continue;
             };
             match a {
+                gui::FromUi::ReturnToAkai => {
+                    if o.launcher {
+                        fx.push(app::Effect::Quit);
+                    }
+                }
                 // The Controller chip: controller mode off (its section's
                 // switch, in the I/O model, which MusicIn::sync hands back).
                 gui::FromUi::ControllerOff => {
@@ -14488,7 +14531,13 @@ fn player_session(
                         note,
                         pressed,
                     ));
+                    // Preserve the normal transport stop and panic actions.
+                    let exit_card =
+                        o.launcher && pressed && note == mpc_one::button::STOP && app.shift_held();
                     fx.extend(app.button(note, pressed, t));
+                    if exit_card {
+                        out.show(gui::ToUi::PowerPress);
+                    }
                     live_erase_let_go(&app, &mut time);
                 }
                 // A finger on a Q-Link lights its card. The control mapper names the
@@ -17391,7 +17440,7 @@ fn player_session(
         }
         i += 1;
         if stop {
-            stopped_by = "STOP";
+            stopped_by = if o.launcher { "return to Akai" } else { "STOP" };
             break;
         }
     }
@@ -17496,6 +17545,9 @@ fn player_session(
     }
     // The report is written here again once the loop is over.
     out.unqueue_report();
+    if o.launcher {
+        sys::sync_disks();
+    }
     card_failed.map_or(Ok(()), Err)
 }
 
@@ -19320,6 +19372,21 @@ mod tests {
                 }]
             );
         });
+    }
+
+    #[test]
+    fn launcher_uses_normal_gain_and_requires_storage_without_power_or_timeout() {
+        let o = parse_args(&args("app --launcher --data /test")).unwrap();
+        assert!(o.launcher);
+        assert_eq!(o.gain_db(), 0.0);
+        for bad in [
+            "app --launcher",
+            "app --launcher --data /test --seconds 300",
+            "app --launcher --data /test --power-request /test/power",
+            "play --launcher --data /test",
+        ] {
+            assert!(parse_args(&args(bad)).is_err(), "{bad}");
+        }
     }
 
     fn args(s: &str) -> Vec<String> {
@@ -22908,6 +22975,20 @@ mod tests {
             folder.notes
         );
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn usb_boot_keeps_its_original_power_and_storage_options() {
+        let o = parse_args(&args("app --kits /run/mpfree-kits/kits.bin --keep-screen --data /run/mpfree-data --power-request /run/mpfree-app/power-request")).unwrap();
+        assert!(!o.launcher);
+        assert!(o.keep_screen);
+        assert_eq!(o.data.as_deref(), Some(Path::new("/run/mpfree-data")));
+        assert!(o.power_request.is_some());
+        assert!(
+            !parse_args(&args("app --kits /run/mpfree-kits/kits.bin"))
+                .unwrap()
+                .launcher
+        );
     }
 
     #[test]

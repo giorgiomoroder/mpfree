@@ -2238,6 +2238,8 @@ pub enum FromUi {
     /// open (true) or closed: while open, the wheel, its push and - / +
     /// are its (as [`crate::app::RowKey`]s) on every page.
     Overlay(bool),
+    /// Confirmed exit from the MPC OS launcher.
+    ReturnToAkai,
     /// Sample Recall opened (true) or closed: while open, PLAY, REC and
     /// STOP are its ([`crate::app::RecallKey`]) and so are Q-Links 1 to 4.
     Recall(bool),
@@ -3230,6 +3232,7 @@ pub struct Player {
     /// Where a shut down or restart is handed to the system
     /// (`mpfree app --power-request FILE`); None: it can't be.
     power_request: Option<std::path::PathBuf>,
+    launcher: bool,
     /// Eject card's sheet is open over this page (eject_card.rs).
     eject: Option<String>,
     /// Eject card was asked for: what uses the card is on its way
@@ -3726,6 +3729,7 @@ impl Player {
             typing: None,
             power: None,
             power_request: None,
+            launcher: false,
             eject: None,
             eject_asked: false,
             card_test: None,
@@ -9971,7 +9975,13 @@ impl Player {
                 .ui
                 .get::<crate::power::PowerCard>(crate::power::CARD)
                 .is_some_and(|c| !c.cancellable());
-            if waiting {
+            if self.launcher {
+                if waiting {
+                    "Please wait"
+                } else {
+                    "Tap to choose   ·   SHIFT + STOP to cancel"
+                }
+            } else if waiting {
                 crate::power::WAIT_HINT
             } else {
                 crate::power::HINT
@@ -12020,6 +12030,13 @@ impl Player {
         Some((name, b.unsaved()))
     }
 
+    pub fn enable_launcher(&mut self) {
+        self.launcher = true;
+        if let Some(card) = self.power_card() {
+            card.launcher = true;
+        }
+    }
+
     fn power_card(&mut self) -> Option<&mut crate::power::PowerCard> {
         self.ui
             .get_mut::<crate::power::PowerCard>(crate::power::CARD)
@@ -12039,6 +12056,11 @@ impl Player {
             if self.power_card().is_some_and(|c| c.cancellable()) {
                 self.close_power();
             }
+            return;
+        }
+        // A library operation may still be finishing on the worker.
+        if self.launcher && self.browser.as_ref().is_some_and(|b| b.busy()) {
+            self.tell("Waiting for the library. Try SHIFT + STOP again when it finishes.");
             return;
         }
         // The timed step from the workstation has its own way out (STOP).
@@ -12339,6 +12361,13 @@ impl Player {
     /// so on the card, which stays until the app is stopped.
     fn power_go(&mut self, action: crate::power::Action) {
         use crate::power::Step;
+        if self.launcher {
+            if action == crate::power::Action::ReturnToAkai {
+                self.power_show(Step::Going(action));
+                self.outbox.push(FromUi::ReturnToAkai);
+            }
+            return;
+        }
         let Some(path) = self.power_request.clone() else {
             self.say("power: not handed over (the app was started without --power-request)".into());
             self.power_show(Step::Unavailable(
@@ -19058,6 +19087,7 @@ impl Player {
                 | FromUi::UndoReady(_)
                 | FromUi::PageSeen(_)
                 | FromUi::UndoHistory(_)
+                | FromUi::ReturnToAkai
                 | FromUi::Overlay(_)
                 | FromUi::Recall(_)
         );
@@ -22917,7 +22947,16 @@ fn send_actions(player: &mut Player, tx: &SyncSender<FromUi>) {
 /// Print a line message and hand any message to the player. True on Quit.
 fn take(player: &mut Player, m: ToUi) -> bool {
     match &m {
-        ToUi::Line(l) | ToUi::Midi(l) => {
+        ToUi::Line(l) | ToUi::Midi(l)
+            if !player.launcher
+                || l.starts_with("saving:")
+                || l.starts_with("storage:")
+                || l.starts_with("project:")
+                || l.starts_with("playing ")
+                || l.starts_with("play done")
+                || l.starts_with("launcher:")
+                || l.starts_with("status: + sound/dropout") =>
+        {
             println!("{l}");
             let _ = io::stdout().flush();
         }
@@ -40153,6 +40192,104 @@ mod tests {
         p.apply(ToUi::Rows(RowKey::Editing(true)));
         assert_eq!(p.page(), sample_page::PAGE);
         assert!((bpm(&p) - (before + 0.3)).abs() < 0.001, "{}", bpm(&p));
+    }
+
+    #[test]
+    fn launcher_cancel_and_return_never_request_system_power() {
+        use crate::power::{Action, PowerCard, Step, CARD};
+        let mut p = sample_player(Fonts::embedded());
+        p.enable_launcher();
+        p.apply(ToUi::Show(View::Play));
+        p.take_actions();
+        p.apply(ToUi::PowerPress);
+        let card = p.ui.get::<PowerCard>(CARD).unwrap();
+        assert_eq!(
+            card.buttons()
+                .iter()
+                .map(|(_, s)| s.as_str())
+                .collect::<Vec<_>>(),
+            ["Cancel", "Return to Akai"]
+        );
+        p.power_tap(0);
+        assert_eq!(p.page(), "Play");
+        assert!(!p.take_actions().contains(&FromUi::ReturnToAkai));
+        p.apply(ToUi::PowerPress);
+        p.power_tap(1);
+        assert!(p.take_actions().contains(&FromUi::ReturnToAkai));
+        assert_eq!(
+            p.ui.get::<PowerCard>(CARD).unwrap().step,
+            Some(Step::Going(Action::ReturnToAkai))
+        );
+    }
+
+    #[test]
+    fn launcher_unsaved_changes_offer_save_before_return() {
+        use crate::power::{Action, PowerCard, Step, CARD};
+        let dir = std::env::temp_dir().join(format!("mpfree-launcher-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let lib = mpfree_library::Library::at(&dir).unwrap();
+        let mut p = sample_sampler(Fonts::embedded());
+        p.enable_launcher();
+        p.set_browser(mpfree_browser_ui::Browser::inline(lib), "");
+        p.take_actions();
+        // As for a musician editing after the initial project has loaded.
+        p.opened_at = None;
+        p.saw_action(&FromUi::Time(TimeAction::NewClip { track: 0, slot: 1 }));
+        p.apply(ToUi::PowerPress);
+        p.power_tap(1);
+        assert!(matches!(
+            p.ui.get::<PowerCard>(CARD).unwrap().step,
+            Some(Step::Unsaved {
+                action: Action::ReturnToAkai,
+                ..
+            })
+        ));
+        p.power_tap(2);
+        let actions = p.take_actions();
+        assert!(actions.contains(&FromUi::SaveProject));
+        assert!(!actions.contains(&FromUi::ReturnToAkai));
+        p.power_tick(0.1);
+        assert!(!p.take_actions().contains(&FromUi::ReturnToAkai));
+        // Return only once the saved project can be reopened from disk.
+        use crate::project::{self, Collected};
+        let tempo = 97.0;
+        let mixer = project::mixer_text(&crate::mixing::MixHost::new(44_100, -6.0, 0.0).mixer, 0);
+        let synth_text = project::synth_text(
+            &Default::default(),
+            &crate::synth::Synth::new(44_100).sounds(),
+        );
+        let parts = |tempo: f64| {
+            Box::new(Collected {
+                tempo,
+                swing: Default::default(),
+                clips: crate::time::TimeHost::new(44_100, tempo)
+                    .unwrap()
+                    .project()
+                    .clone(),
+                mixer: mixer.clone(),
+                modu: String::new(),
+                synth: synth_text.clone(),
+                arp: format!("{}\n", crate::app::ARP_HEADER),
+                instruments: String::new(),
+                track_kits: String::new(),
+                instrument_list: crate::instrument_list::InstrumentList::new().text(),
+                pads: String::new(),
+                tunings: String::new(),
+                perform: String::new(),
+                xy: String::new(),
+                loops: None,
+                audio: None,
+            })
+        };
+        p.apply(ToUi::ProjectParts(parts(tempo)));
+        p.step_browser();
+        p.power_tick(0.1);
+        assert!(p.take_actions().contains(&FromUi::ReturnToAkai));
+        let loc = p.browser.as_ref().unwrap().project().unwrap().clone();
+        drop(p);
+        let again = mpfree_library::Library::at(&dir).unwrap();
+        assert_eq!(again.open_project(&loc).unwrap().meta.tempo, tempo);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     /// Jay, 15 Nov: a short press of the power button opens the power

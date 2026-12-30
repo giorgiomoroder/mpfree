@@ -63,12 +63,14 @@ const EV_KEY: u16 = 0x01;
 pub enum Action {
     ShutDown,
     Restart,
+    ReturnToAkai,
 }
 
 impl Action {
     /// The word the root side reads ([`request`]).
     pub fn word(self) -> &'static str {
         match self {
+            Action::ReturnToAkai => "return to Akai",
             Action::ShutDown => "poweroff",
             Action::Restart => "restart",
         }
@@ -77,6 +79,7 @@ impl Action {
     /// "shut down", "restart", for the card's buttons.
     fn verb(self) -> &'static str {
         match self {
+            Action::ReturnToAkai => "exit",
             Action::ShutDown => "shut down",
             Action::Restart => "restart",
         }
@@ -224,6 +227,12 @@ pub fn spawn_reader<M: Send + 'static>(
 /// reads half a word. The filesystems are synced first, so a save that has
 /// just landed is on the disk before anything stops.
 pub fn request(path: &Path, action: Action) -> io::Result<()> {
+    if action == Action::ReturnToAkai {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "not a power request",
+        ));
+    }
     crate::sys::sync_disks();
     let tmp = path.with_extension("new");
     let mut f = fs::File::create(&tmp)?;
@@ -279,6 +288,7 @@ const GAP: i32 = 14;
 #[derive(Debug, Default)]
 pub struct PowerCard {
     pub step: Option<Step>,
+    pub launcher: bool,
     /// The button the wheel's outline is on.
     pub picked: usize,
 }
@@ -298,6 +308,10 @@ impl PowerCard {
     /// main one.
     pub fn buttons(&self) -> Vec<(Choice, String)> {
         match &self.step {
+            Some(Step::Ask { .. }) if self.launcher => vec![
+                (Choice::Cancel, "Cancel".into()),
+                (Choice::Go(Action::ReturnToAkai), "Return to Akai".into()),
+            ],
             Some(Step::Ask { .. }) => vec![
                 (Choice::Cancel, "Cancel".into()),
                 (Choice::Go(Action::Restart), "Restart".into()),
@@ -380,6 +394,16 @@ impl PowerCard {
                         Tone::Warn,
                     ),
                 };
+                if self.launcher {
+                    return (
+                        "Leave MPFree?".into(),
+                        vec![
+                            line.0,
+                            "Akai will reopen. Turn down the output before switching.".into(),
+                        ],
+                        line.1,
+                    );
+                }
                 (
                     "Shut down the MPC?".into(),
                     vec![
@@ -390,6 +414,14 @@ impl PowerCard {
                     line.1,
                 )
             }
+            Some(Step::Unsaved {
+                action: Action::ReturnToAkai,
+                name,
+            }) => (
+                format!("Save {name} before leaving?"),
+                vec!["Choosing Don’t save discards your changes.".into()],
+                Tone::Warn,
+            ),
             Some(Step::Unsaved { action, name }) => (
                 format!("Save {name} first?"),
                 vec![
@@ -397,11 +429,25 @@ impl PowerCard {
                     format!(
                         "Don\u{2019}t save loses them when the MPC {}.",
                         match action {
+                            Action::ReturnToAkai => unreachable!(),
                             Action::ShutDown => "shuts down",
                             Action::Restart => "restarts",
                         }
                     ),
                 ],
+                Tone::Dim,
+            ),
+            Some(Step::Saving {
+                action: Action::ReturnToAkai,
+                name,
+            }) => (
+                format!("Saving {name}…"),
+                vec!["Akai will reopen when the project is saved.".into()],
+                Tone::Dim,
+            ),
+            Some(Step::Going(Action::ReturnToAkai)) => (
+                "Returning to Akai…".into(),
+                vec!["Finishing the session.".into()],
                 Tone::Dim,
             ),
             Some(Step::Saving { name, .. }) => (

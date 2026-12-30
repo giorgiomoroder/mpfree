@@ -109,6 +109,50 @@ class PlayLauncher(unittest.TestCase):
         self.assertEqual(first.read_text().splitlines(), args)
         self.assertEqual(self.calls.read_text().count("run"), 2)
 
+    def full_player(self):
+        manifest = json.loads((self.script.parent / "launcher-app.json").read_text())
+        dest = self.root / "Launchers" / manifest["name"]
+        dest.parent.mkdir()
+        self.folder.rename(dest)
+        self.folder = dest
+        self.script = Path(shutil.copyfile(self.script, dest / manifest["file"]))
+        self.stub("date", "echo 20261229-120000")
+        return self.root / "MPFree Data"
+
+    def test_app_storage_survives_relaunch_and_uses_normal_gain(self):
+        data = self.full_player()
+        self.assertEqual(self.launch(), 0)
+        self.assertTrue(data.is_dir())
+        log = self.folder / "session-20261229-120000/player.log"
+        args = log.read_text().splitlines()
+        self.assertIn("--property=RuntimeMaxSec=infinity", args)
+        self.assertIn(f"--property=ExecStopPost={self.bin / 'systemctl'} --no-block start acvs.service", args)
+        folder = self.folder.resolve()
+        self.assertEqual(args[args.index("--") + 1:], [
+            str(folder / "mpfree"), "app", "--launcher", "--kits",
+            str(folder / "kits.bin"), "--data", str(data.resolve()), "--gain-db", "0"])
+        (data / "FORMAT").write_text("mpfree-data 1\n")
+        saved = data / "library" / "Projects" / "First song"
+        saved.mkdir(parents=True)
+        (saved / "sample").write_bytes(b"previous sample")
+        self.stub("date", "echo 20261229-130000")
+        self.assertEqual(self.launch(), 0)
+        self.assertEqual((saved / "sample").read_bytes(), b"previous sample")
+
+    def test_app_rejects_foreign_folder_before_closing_akai(self):
+        data = self.full_player()
+        data.mkdir()
+        (data / ".private").write_bytes(b"untouched")
+        self.assertNotEqual(self.launch(), 0)
+        self.assertNotIn("run", self.calls.read_text())
+        self.assertEqual((data / ".private").read_bytes(), b"untouched")
+
+    def test_app_rejects_linked_storage(self):
+        data = self.full_player()
+        data.symlink_to(self.folder)
+        self.assertNotEqual(self.launch(), 0)
+        self.assertNotIn("run", self.calls.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
