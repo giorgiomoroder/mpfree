@@ -205,6 +205,65 @@ fn four_notes() -> Project {
 }
 
 #[test]
+fn sample_to_keys_plays_only_the_picked_sound_and_undo_restores_the_kit() {
+    let mut p = four_notes();
+    let mut original = p.pad(1).unwrap().clone();
+    original.layers[0].region.mode = PlayMode::OneShot;
+    original.latch = true;
+    original.amp.release_ms = 30.0;
+    original.filter_env.attack_ms = 75.0;
+    p.set_pad(1, Some(original.clone()), None).unwrap();
+    let other = p.pad(0).unwrap().clone();
+    assert_eq!(p.keys_play(), KeysPlay::Pads);
+    p.sample_to_keys(1, 69).unwrap();
+    let mapped = p.pad(1).unwrap();
+    assert_eq!(mapped.keys, Some(Keys::all(69)));
+    assert_eq!(mapped.amp, original.amp);
+    assert_eq!(mapped.filter_env, original.filter_env);
+    assert_eq!(mapped.layers[0].region.mode, PlayMode::Gate);
+    assert!(!mapped.latch);
+    assert_eq!(p.pad(0), Some(&other));
+    assert_eq!(p.keys_play(), KeysPlay::Keygroups);
+    assert_eq!(p.pads_play(), PadsPlay::Keys { from: 60 });
+    let mut e = engine(&p);
+    e.apply(Event::Key {
+        note: 57,
+        velocity: 127,
+    });
+    assert!((pitch(&render(&mut e, 12000)) - 220.0).abs() < 1.0);
+    e.apply(Event::KeyOff { note: 57 });
+    render(&mut e, 4096);
+    assert_eq!(e.active_voices(), 0);
+
+    assert!(p.undo());
+    assert_eq!(p.pad(1), Some(&original));
+    assert_eq!(p.pads_play(), PadsPlay::Pads);
+    assert_eq!(p.keys_play_picked(), None);
+    assert!(p.redo());
+    assert_eq!(p.keygroups_for(127), [1]);
+    assert_eq!(p.keys_play(), KeysPlay::Keygroups);
+}
+
+#[test]
+fn sample_to_keys_protects_existing_zones_slices_and_empty_pads() {
+    let mut p = four_notes();
+    let mut sliced = p.pad(1).unwrap().clone();
+    sliced.layers[0].region.slices.push(100);
+    p.set_pad(1, Some(sliced.clone()), None).unwrap();
+    let before = p.revision();
+    assert!(p.sample_to_keys(1, 69).is_err());
+    assert_eq!(p.pad(1), Some(&sliced));
+    assert!(p.sample_to_keys(3, 60).is_err());
+    assert!(p.sample_to_keys(0, 128).is_err());
+    assert_eq!(p.revision(), before);
+    p.spread_to_keys(2, 72).unwrap();
+    let before = p.revision();
+    assert!(p.sample_to_keys(0, 57).is_err());
+    assert_eq!(p.revision(), before);
+    assert_eq!(p.keygroups_for(57), [2]);
+}
+
+#[test]
 fn map_to_keys_spreads_the_pads_halfway_to_each_other_and_one_undo_takes_it_back() {
     let mut p = four_notes();
     let before: Vec<Option<Pad>> = (0..6).map(|k| p.pad(k).cloned()).collect();

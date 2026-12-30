@@ -20,6 +20,14 @@ The Sample tab is yours whatever the pads play. While the pads play the synth, t
 
 {{shot: sample | The Sample tab on Wave: pad A5's name and source at the top, the recorder row, the Trim, Slice, Warp and Grain tools with the overview, the wave with its Start, Loop and End markers, and the pad's mode, gain and fades, options and sound underneath.}}
 
+## Play one sample on the keyboard
+
+Pick a pad with a sound and tap **To keys** beside **Chop to pads**. A take still on the page needs **Send to pad** first. The pad's sound now covers the whole keyboard. The 16 pads play notes too. The other sounds in the kit stay in place. **UNDO** brings the original pad and keyboard assignments back together.
+
+The hint shows the root note. MPFree uses the existing root, a note in the name or the pitch it hears. With no clear note it uses middle C (C4). To change it, press **PROG EDIT** and choose **Pitch → Root key**. Shape volume in **Amp**. In **Filter**, choose a filter and set **Env depth** to hear its separate envelope.
+
+One shot and Toggle become Gate so that releasing a key starts the release. Loops and granular sounds keep their modes. Latch turns off. For a sliced pad, chop to separate pads and pick one first. If another pad already has a keyboard zone, use a separate kit for a full keyboard sound or [map the bank together](shaping-a-pad.md#playing-a-kit-on-keys).
+
 ## Recording a sample
 
 The row along the top of the Sample tab's **Wave** page is a recorder: it records from the INPUTS on the back of the MPC, or from MPFree's own sound (resampling), without leaving the page you edit on.

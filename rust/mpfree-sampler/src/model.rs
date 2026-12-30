@@ -3889,10 +3889,52 @@ impl Project {
     /// as recorded at `root` (its detected root note, say), and the pads
     /// play notes from the C at or below the root. One undo step.
     pub fn spread_to_keys(&mut self, pad: usize, root: u8) -> Result<(), ModelError> {
+        let p = self.pad(pad).cloned().ok_or(ModelError::BadPad)?;
+        self.spread_pad(pad, root, p, self.keys_play)
+    }
+
+    /// Sample > To keys. Route both a MIDI keyboard and the pads to this
+    /// sound, even in a kit with drums. Preserve loops, grains and envelopes.
+    pub fn sample_to_keys(&mut self, pad: usize, root: u8) -> Result<(), ModelError> {
+        let mut p = self.pad(pad).cloned().ok_or(ModelError::BadPad)?;
+        if !p.kind.sounds() || p.layers.is_empty() {
+            return Err(ModelError::BadPad);
+        }
+        if self
+            .pads
+            .iter()
+            .enumerate()
+            .any(|(i, other)| i != pad && other.as_ref().is_some_and(|p| p.keys.is_some()))
+        {
+            return Err(ModelError::BadRegion(
+                "Another pad already plays keys. Use a separate kit",
+            ));
+        }
+        for layer in &mut p.layers {
+            let region = &mut layer.region;
+            if !region.slices.is_empty() {
+                return Err(ModelError::BadRegion(
+                    "Chop to pads first, then pick a slice",
+                ));
+            }
+            if matches!(region.mode, PlayMode::OneShot | PlayMode::Toggle) {
+                region.mode = PlayMode::Gate;
+            }
+        }
+        p.latch = false;
+        self.spread_pad(pad, root, p, Some(KeysPlay::Keygroups))
+    }
+
+    fn spread_pad(
+        &mut self,
+        pad: usize,
+        root: u8,
+        mut p: Pad,
+        routing: Option<KeysPlay>,
+    ) -> Result<(), ModelError> {
         if root > 127 {
             return Err(ModelError::BadPad);
         }
-        let mut p = self.pad(pad).cloned().ok_or(ModelError::BadPad)?;
         p.keys = Some(Keys::all(root));
         p.polyphony = p.polyphony.max(KEYGROUP_POLYPHONY);
         self.check_pad(&p)?;
@@ -3905,6 +3947,11 @@ impl Project {
         let play = PadsPlay::Keys {
             from: (root - root % 12).min(127 - 15),
         };
+        if self.keys_play != routing {
+            steps.push(Undo::KeysPlay {
+                before: std::mem::replace(&mut self.keys_play, routing),
+            });
+        }
         if self.pads_play != play {
             steps.push(Undo::PadsPlay {
                 before: std::mem::replace(&mut self.pads_play, play),

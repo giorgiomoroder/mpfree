@@ -339,10 +339,26 @@ fn copy_for_audio(
     })))
 }
 
+/// Keep the original selection while the pitch analysis runs. A bank
+/// with just one sound still uses the bank's original mapping rules.
+enum MapTarget {
+    Bank(Vec<usize>),
+    Sound(usize),
+}
+
+impl MapTarget {
+    fn pads(&self) -> &[usize] {
+        match self {
+            Self::Bank(pads) => pads,
+            Self::Sound(pad) => std::slice::from_ref(pad),
+        }
+    }
+}
+
 /// A Map to keys waiting for its sounds' notes ([`SamplePage::map_waits`]).
 struct Mapping {
     kit: usize,
-    pads: Vec<usize>,
+    target: MapTarget,
     /// The page's edits when it was pressed: it lands only if none came
     /// since.
     edits: u64,
@@ -2897,7 +2913,7 @@ impl SamplePage {
     /// at its sound's note (its keygroup's root, a note in its sound's or
     /// its own name, or the pitch heard), as one undo step; pads with no
     /// note found stay as they are. The log says where each note came from.
-    fn map_to_keys(&mut self, pads: &[usize]) {
+    fn map_to_keys(&mut self, target: MapTarget) {
         self.lift();
         let kit = self.kit;
         let Some(project) = self.projects.get(kit) else {
@@ -2907,7 +2923,8 @@ impl SamplePage {
         // whose pitch is worked out with its view on the job service: until
         // then Map to keys waits (plan phase 2 step 7d), never working it
         // out on the screen.
-        let waiting: Vec<Source> = pads
+        let waiting: Vec<Source> = target
+            .pads()
             .iter()
             .filter_map(|&pad| project.pad(pad))
             .filter(|p| p.keys.is_none())
@@ -2917,14 +2934,14 @@ impl SamplePage {
             .cloned()
             .collect();
         if !waiting.is_empty() {
-            self.map_waits(kit, pads, &waiting);
+            self.map_waits(kit, target, &waiting);
             return;
         }
         self.mapping = None;
         let mut roots = Vec::new();
         let mut from: Vec<(RootFrom, usize)> = Vec::new();
         let mut left = Vec::new();
-        for &pad in pads {
+        for &pad in target.pads() {
             let Some(p) = project.pad(pad).filter(|p| !p.layers.is_empty()) else {
                 continue;
             };
@@ -2947,7 +2964,22 @@ impl SamplePage {
                 None => left.push(self.pad_text(kit, pad)),
             }
         }
-        let what = if roots.is_empty() {
+        let what = if let MapTarget::Sound(pad) = target {
+            let (root, by) = match roots.first() {
+                Some(&(_, note)) => (note, from[0].0.label()),
+                None => (60, "default"),
+            };
+            let map = Change::SampleToKeys { pad, root };
+            match self.change_kit(kit, map, None) {
+                Ok(_) => format!(
+                    "{} on keys · root {} ({by}) · Edit pad > Pitch to change root",
+                    self.pad_text(kit, pad),
+                    mpfree_sampler_ui::note_name(root)
+                ),
+                Err(sampler_commands::Refused::Model(ModelError::BadRegion(why))) => why.into(),
+                Err(e) => format!("not mapped to keys ({e})"),
+            }
+        } else if roots.is_empty() {
             "no pad has a note to map to keys (none in its name, no clear pitch)".to_string()
         } else {
             let map = Change::MapToKeys {
@@ -2996,7 +3028,7 @@ impl SamplePage {
     /// job service, and [`Self::map_later`] maps once they are in. A sound
     /// whose view waits for memory can't give its note: then it says so
     /// and maps nothing.
-    fn map_waits(&mut self, kit: usize, pads: &[usize], waiting: &[Source]) {
+    fn map_waits(&mut self, kit: usize, target: MapTarget, waiting: &[Source]) {
         let name = self.kit_text_of(kit);
         if let Some(s) = waiting.iter().find(|s| self.sources.is_refused(s.id())) {
             self.mapping = None;
@@ -3029,7 +3061,7 @@ impl SamplePage {
         self.told.push(told);
         self.mapping = Some(Mapping {
             kit,
-            pads: pads.to_vec(),
+            target,
             edits: self.edits,
         });
     }
@@ -3054,7 +3086,8 @@ impl SamplePage {
             return;
         };
         let ready = m
-            .pads
+            .target
+            .pads()
             .iter()
             .filter_map(|&pad| project.pad(pad))
             .filter(|p| p.keys.is_none())
@@ -3062,8 +3095,8 @@ impl SamplePage {
             .filter_map(|l| project.source(l.region.source))
             .all(|s| self.sources.ready(s.id()).is_some() || self.sources.is_refused(s.id()));
         if ready {
-            let pads = m.pads.clone();
-            self.map_to_keys(&pads);
+            let target = self.mapping.take().unwrap().target;
+            self.map_to_keys(target);
             self.refresh(ui);
         }
     }
@@ -3341,6 +3374,11 @@ impl SamplePage {
                 send::show(ui, true, self.sending.is_some());
             }
             send::CHOP_TO_PADS => self.chop_to_pads(ui, out),
+            send::TO_KEYS => {
+                self.sending = None;
+                self.map_to_keys(MapTarget::Sound(self.pad));
+                self.refresh(ui);
+            }
             _ => {}
         }
     }
@@ -4161,7 +4199,7 @@ impl SamplePage {
                 self.refresh(ui);
             }
             PadsAction::MapToKeys { pads } => {
-                self.map_to_keys(pads);
+                self.map_to_keys(MapTarget::Bank(pads.clone()));
                 self.refresh(ui);
             }
             // The Effects row: the pad's chain in the Mix tab.

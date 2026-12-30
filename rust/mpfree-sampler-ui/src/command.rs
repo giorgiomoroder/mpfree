@@ -151,6 +151,8 @@ pub enum Change {
     /// Map to keys: each `(pad, note)` made a keygroup at that root note,
     /// and the pads play notes (`Project::map_to_keys`).
     MapToKeys { roots: Vec<(usize, u8)> },
+    /// The selected pad alone, with full keyboard range and note releases.
+    SampleToKeys { pad: usize, root: u8 },
     /// Chop to pads: the slices of `chop` made into pads of this kit from
     /// the pad or take `from`, one undo step; a take leaves the page in it
     /// (`Project::chop_take`). Onto another kit (Chop to a new kit) is
@@ -507,6 +509,7 @@ impl Change {
             Change::MapToKeys { roots } => {
                 p.map_to_keys(roots)?;
             }
+            Change::SampleToKeys { pad, root } => p.sample_to_keys(*pad, *root)?,
             Change::Chop {
                 from: Chopped::Pad(pad),
                 chop,
@@ -702,6 +705,7 @@ impl Change {
             | Change::KeysPlay(_)
             | Change::KeyFade(_)
             | Change::MapToKeys { .. }
+            | Change::SampleToKeys { .. }
             | Change::Chop { .. }
             | Change::KeepChop { .. }
             | Change::AutoSampled { .. }

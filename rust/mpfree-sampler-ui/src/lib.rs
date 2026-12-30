@@ -46,7 +46,7 @@
 //!   sampled note by note into a keygroup instrument, with the keyboard,
 //!   the velocity layers and the plan's cost shown first ([`AutoAction`]).
 //!   Its picture is in [`auto_widgets`].
-//! - [`send`]: the Send to pad and Chop to pads buttons beside every editor
+//! - [`send`]: the Send to pad, Chop to pads and To keys buttons beside each editor
 //!   tab's bar.
 //! - [`sound_panel`]: the Sound section beside the Wave page's panel: how
 //!   the pad plays its sound (Amp, Filter, Pitch, Movement), four of the

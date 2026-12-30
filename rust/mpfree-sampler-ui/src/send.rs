@@ -1,4 +1,4 @@
-//! The Sample tab's two buttons beside its bar, on every editor tab (Jay,
+//! The Sample tab's buttons beside its bar, on every editor tab (Jay,
 //! 12 Nov 2026: "the sample screen would have a smaller send to pad, chop
 //! to pads options"):
 //!
@@ -8,9 +8,11 @@
 //!   and its slices go onto pads; with the Slice tool it is the tool's own
 //!   Chop to pads.
 //!
+//! - **To keys:** play just this pad across a keyboard.
+//!
 //! With a take kept on the Wave page (one-page step 2b), Send to pad puts
 //! the take itself on the pad hit (it leaves the page, one undo step);
-//! Chop to pads waits until it is on a pad ([`show_take`]).
+//! To keys waits until it is on a pad ([`show_take`]).
 //!
 //! Each tab's page puts [`SEND`] at the right of its bar row
 //! ([`SEND_W`] wide); the app applies the presses.
@@ -22,14 +24,15 @@ use crate::widgets::ButtonRow;
 /// The buttons' widget.
 pub const SEND: &str = "smp-send";
 /// Its width beside the bar.
-pub const SEND_W: i32 = 330;
+pub const SEND_W: i32 = 450;
 /// The buttons, in order.
-pub const BUTTONS: [&str; 2] = ["Send to pad", "Chop to pads"];
+pub const BUTTONS: [&str; 3] = ["Send to pad", "Chop to pads", "To keys"];
 /// Send to pad's label while it waits for the pad hit.
 pub const SENDING: &str = "Hit a pad";
 /// [`BUTTONS`]' places.
 pub const SEND_TO_PAD: usize = 0;
 pub const CHOP_TO_PADS: usize = 1;
+pub const TO_KEYS: usize = 2;
 
 /// Adds the buttons to `ui` unless a tab added them already.
 pub fn add(ui: &mut Ui) {
@@ -64,8 +67,9 @@ pub fn show_take(ui: &mut Ui, sending: bool) {
             BUTTONS[SEND_TO_PAD]
         }
         .to_string();
-        b.enabled = vec![true, true];
+        b.enabled = vec![true, true, false];
         b.why = vec![String::new(); BUTTONS.len()];
+        b.why[TO_KEYS] = "Use Send to pad first, then tap To keys".into();
     }
 }
 
@@ -83,13 +87,17 @@ mod tests {
         let b = ui.get::<ButtonRow>(SEND).unwrap();
         assert_eq!(
             b.labels,
-            ["Hit a pad", "Chop to pads"],
+            ["Hit a pad", "Chop to pads", "To keys"],
             "kept, not added again"
         );
-        assert_eq!(b.enabled, [true, true]);
+        assert_eq!(b.enabled, [true; BUTTONS.len()]);
         show(&mut ui, false, false);
         let b = ui.get::<ButtonRow>(SEND).unwrap();
         assert_eq!(b.labels, BUTTONS);
-        assert_eq!(b.enabled, [false, false], "faint for a pad without a sound");
+        assert_eq!(
+            b.enabled,
+            [false; BUTTONS.len()],
+            "faint for a pad without a sound"
+        );
     }
 }

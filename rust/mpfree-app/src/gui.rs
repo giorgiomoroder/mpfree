@@ -50730,7 +50730,7 @@ mod tests {
         );
         assert_eq!(
             p.ui.get::<ButtonRow>(send::SEND).unwrap().enabled,
-            [true, true],
+            [true, true, false],
             "Send to pad and Chop to pads (step 3b: its slices go on pads from here)"
         );
         // A tap on the wave plays it on its own voice.
@@ -53938,6 +53938,51 @@ mod tests {
     }
 
     #[test]
+    fn sample_to_keys_uses_the_selected_sound_and_waits_for_pitch() {
+        use mpfree_sampler::model::{
+            Keys, KeysPlay, Layer, Pad, PlayMode, Project, Region, Source,
+        };
+        use mpfree_sampler_ui::send;
+        for (name, root) in [("Noise", 60), ("Noise F3", 53)] {
+            let mut p = sample_sampler(Fonts::embedded());
+            p.sample.hold_views(true);
+            let rate = 44_100;
+            let source = Source::new(name, rate, 1, vec![0.0; rate as usize]).unwrap();
+            let mut kit = Project::new();
+            kit.add_source(source.clone());
+            let sound = Pad::new("Test", Layer::new(Region::whole(&source)));
+            for i in [0, 4] {
+                kit.set_pad(i, Some(sound.clone()), None).unwrap();
+            }
+            p.apply(ToUi::SampleKits {
+                projects: vec![kit],
+                rate,
+            });
+            p.apply(ToUi::PadDown {
+                pad: 4,
+                velocity: 100,
+            });
+            p.apply(ToUi::PadUp(4));
+            p.on_event(UiEvent {
+                widget: send::SEND.into(),
+                kind: EventKind::Tab(send::TO_KEYS),
+            });
+            assert_eq!(p.sample.project(0).unwrap().pad(4).unwrap().keys, None);
+            p.sample.hold_views(false);
+            settle_views(&mut p);
+            p.tick(0.0);
+            let kit = p.sample.project(0).unwrap();
+            assert_eq!(kit.keys_play(), KeysPlay::Keygroups);
+            assert_eq!(kit.pad(0), Some(&sound));
+            let picked = kit.pad(4).unwrap();
+            assert_eq!(picked.keys, Some(Keys::all(root)));
+            assert_eq!(picked.layers[0].region.mode, PlayMode::Gate);
+            p.sample.undo(&mut p.ui, false);
+            assert_eq!(p.sample.project(0).unwrap().pad(4), Some(&sound));
+        }
+    }
+
+    #[test]
     fn send_to_pad_copies_the_pad_onto_the_next_hit_and_chop_to_pads_picks_the_slice_tool() {
         use mpfree_sampler_ui::send;
         use mpfree_sampler_ui::widgets::ButtonRow;
@@ -53953,7 +53998,7 @@ mod tests {
         assert_eq!(p.page(), sample_page::PAGE);
         assert_eq!(
             p.ui.get::<ButtonRow>(send::SEND).unwrap().enabled,
-            [true, true]
+            [true, true, true]
         );
         // A second press calls it off; a third waits for the hit.
         press(&mut p, send::SEND_TO_PAD);
@@ -54015,7 +54060,7 @@ mod tests {
         });
         assert_eq!(
             p.ui.get::<ButtonRow>(send::SEND).unwrap().enabled,
-            [false, false]
+            [false, false, false]
         );
     }
 
