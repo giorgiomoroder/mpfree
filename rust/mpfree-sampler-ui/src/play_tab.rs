@@ -2137,10 +2137,6 @@ impl PlayTab {
         if let Some(t) = ui.get_mut::<FilterTypes>(TYPES_VIEW) {
             self.show_types(t, p);
         }
-        let picked = self.row(ui);
-        if let Some(m) = ui.get_mut::<FilterMoves>(MOVES_VIEW) {
-            self.show_moves(m, picked, st);
-        }
         if let Some(z) = ui.get_mut::<KeyZones>(KEYS) {
             self.show_zones(z, st);
         }
@@ -2185,6 +2181,16 @@ impl PlayTab {
             list.panel = (self.view != View::Moves).then_some(panel);
             list.buttons = buttons;
             list.selected = list.selected.min(list.rows.len() - 1);
+            // A pad change or undo can remove a knob while it is picked
+            // (Ladder's Drive). Follow the next visible control.
+            if let Some(panel) = &list.panel {
+                if !panel.has_row(list.selected) {
+                    list.selected = (list.selected + 1..list.rows.len())
+                        .chain((0..list.selected).rev())
+                        .find(|&k| panel.has_row(k))
+                        .unwrap_or(0);
+                }
+            }
             (list.title, list.right) = match self.section {
                 Section::Layers if n > 1 => (
                     format!("Layer {} · {sound}", self.layer + 1),
@@ -2780,6 +2786,13 @@ impl PlayTab {
 
     fn show_cards(&self, ui: &mut Ui, st: &PlayState) {
         let row = self.row(ui);
+        // Moves replaces the list on screen. Its highlight must also
+        // follow wheel and Q-Link picks that don't change any settings.
+        if self.view == View::Moves {
+            if let Some(m) = ui.get_mut::<FilterMoves>(MOVES_VIEW) {
+                self.show_moves(m, row, st);
+            }
+        }
         let qrows = self.qlinks_for(&st.settings);
         self.qrows.set(qrows);
         for (k, r) in qrows.iter().enumerate() {

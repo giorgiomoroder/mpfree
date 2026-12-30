@@ -2701,6 +2701,14 @@ impl App {
         self.overlay = on;
     }
 
+    /// Touch opens a Sound knob. A button press closes the row even
+    /// when its action leaves the current sampler screen in place.
+    pub fn set_sample_editing(&mut self, on: bool) {
+        if self.view == View::Sample || (!on && self.view == View::Pads) {
+            self.page_editing = on;
+        }
+    }
+
     /// The screen opened (true) or closed Sample Recall
     /// ([`crate::gui::FromUi::Recall`]): PLAY, REC and STOP are its while
     /// it is open.
@@ -8976,6 +8984,24 @@ mod tests {
     /// wheel's push makes the wheel cycle them until the next push. The
     /// same on the Sample tab, the Pads tab, the Synth tab and Arrange;
     /// SHIFT keeps each page's second job.
+    #[test]
+    fn sample_wheel_tapping_a_sound_knob_opens_it_until_push_or_page_change() {
+        let mut app = ready();
+        app.open_tab(View::Sample);
+        app.set_sample_editing(true);
+        assert_eq!(app.wheel(2), vec![Effect::Rows(RowKey::Step(2))]);
+        assert_eq!(
+            press(&mut app, button::DATA_PUSH),
+            vec![Effect::Rows(RowKey::Editing(false))]
+        );
+        assert_eq!(app.wheel(1), vec![Effect::Rows(RowKey::Pick(1))]);
+        app.set_sample_editing(true);
+        app.open_tab(View::Play);
+        app.set_sample_editing(true);
+        app.open_tab(View::Sample);
+        assert_eq!(app.wheel(1), vec![Effect::Rows(RowKey::Pick(1))]);
+    }
+
     #[test]
     fn the_wheel_picks_rows_and_its_push_opens_one_on_every_page_with_rows() {
         let mut app = ready();

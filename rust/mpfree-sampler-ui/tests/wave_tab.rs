@@ -27,6 +27,49 @@ fn beat() -> f64 {
     f64::from(RATE) * 60.0 / BPM
 }
 
+#[test]
+fn the_wheel_presses_original_and_spray_shape_at_their_current_rows() {
+    use mpfree_sampler_ui::grain_tab::Row as GrainRow;
+    use mpfree_sampler_ui::grain_tool::{original_row, GrainPart};
+    let (project, view) = sample::grain_project();
+    let mut s = sample::grain_on(Fonts::embedded(), project, view).unwrap();
+    let press = |s: &mut Sample, k| {
+        let list = s.ui.get_mut::<SettingList>(wave_tab::REGION).unwrap();
+        list.selected = k;
+        assert!(list.buttons.contains(&k) && list.why_faint(k).is_none());
+        let ev = UiEvent {
+            widget: wave_tab::REGION.into(),
+            kind: EventKind::Tab(k),
+        };
+        s.tab.action(&mut s.ui, &ev, &s.state)
+    };
+    for part in GrainPart::ALL {
+        s.tab.open_grain_part(&mut s.ui, &s.state, part);
+        let original = original_row(&s.state.region, part);
+        let mut buttons = vec![original];
+        if part == GrainPart::Grains {
+            let spray = 1 + part
+                .rows(&s.state.region)
+                .iter()
+                .position(|r| *r == GrainRow::SprayShape)
+                .unwrap();
+            buttons.insert(0, spray);
+            let before = s.state.region.grain.spray_shape;
+            let edit = press(&mut s, spray).unwrap();
+            apply(&mut s, &edit);
+            assert_ne!(s.state.region.grain.spray_shape, before);
+        }
+        assert_eq!(
+            s.ui.get::<SettingList>(wave_tab::REGION).unwrap().buttons,
+            buttons
+        );
+        assert!(press(&mut s, original).is_none());
+        assert_eq!(s.tab.original(), Some((PAD, 0)));
+        assert!(press(&mut s, original).is_none());
+        assert_eq!(s.tab.original(), None);
+    }
+}
+
 /// Applies an action and shows the new state, as the app does.
 fn apply(s: &mut Sample, a: &WaveAction) {
     a.apply(&mut s.project).unwrap();

@@ -511,6 +511,15 @@ fn option_rects(r: Rect, options: &[String]) -> Vec<Rect> {
 }
 
 impl Panel {
+    /// Whether the wheel can land on this row in the current layout.
+    /// A panel can leave a control out while retaining its row number.
+    pub fn has_row(&self, row: usize) -> bool {
+        self.sections
+            .iter()
+            .flat_map(|s| s.lines.iter().flatten())
+            .any(|item| item.row == row)
+    }
+
     /// The sections' rectangles across `r`.
     pub fn section_rects(&self, r: Rect) -> Vec<Rect> {
         let n = self.sections.len() as i32;
@@ -810,9 +819,10 @@ pub fn targets(
         let k = p.row;
         match &c.look {
             Look::Knob { pos, .. } => {
-                // Dragged up; a knob at the top has nowhere to go.
+                // Fit the held outline outside the label and value, as
+                // for the selected knob. A knob at the top cannot go up.
                 out.push(
-                    Target::drag("knob", k, name.clone(), p.control)
+                    Target::drag("knob", k, name.clone(), p.rect.inset(-5))
                         .disabled_if(c.faint || *pos >= 1.0),
                 );
             }
@@ -881,7 +891,7 @@ pub fn held(
     let name = names.get(p.row).cloned().unwrap_or_default();
     match c.look {
         Look::Button(_) | Look::Primary(_) => None,
-        Look::Knob { .. } => Some(Target::drag("knob", p.row, name, p.control)),
+        Look::Knob { .. } => Some(Target::drag("knob", p.row, name, p.rect.inset(-5))),
         Look::Slider { .. } => Some(Target::drag("slider", p.row, name, p.control)),
         _ => Some(Target::tap("control", p.row, name, p.control)),
     }

@@ -653,6 +653,9 @@ impl AutoTab {
     fn show_wheel(&self, ui: &mut Ui) {
         let row = self.row(ui);
         let text = match row {
+            Row::Source if self.gear.is_none() && self.settings.gear.is_some() => {
+                "MIDI out disconnected · turn left for the synth".to_string()
+            }
             Row::Source if self.gear.is_none() => {
                 "Source: the Synth tab's patch (external gear once there is a MIDI out)".to_string()
             }
@@ -723,10 +726,13 @@ impl AutoTab {
             }
             return;
         }
-        // Gear is offered only with a MIDI out to play it through; back to
-        // the synth is always there.
-        let next = stepped(&self.settings, row, delta);
-        if next.gear.is_some() && st.gear.is_none() {
+        // If MIDI disappears, keep the channel for reconnection and
+        // leave the rest of the plan editable. Turning left on Source
+        // skips the unavailable channels in one step.
+        let mut next = stepped(&self.settings, row, delta);
+        if row == Row::Source && st.gear.is_none() && delta < 0 {
+            next.gear = None;
+        } else if row == Row::Source && st.gear.is_none() && next.gear.is_some() {
             if let Some(card) = ui.get_mut::<InfoCard>(WHEEL) {
                 card.text =
                     "External gear needs a MIDI out, which comes with the MIDI setup".to_string();

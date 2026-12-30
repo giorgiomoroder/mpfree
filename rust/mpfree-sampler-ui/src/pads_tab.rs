@@ -687,6 +687,7 @@ pub struct PadsTab {
     copied: Option<(usize, Pad)>,
     sound: usize,
     shown_pad: Option<usize>,
+    shown_type: PadType,
     gesture: Option<(Key, u64)>,
     next_gesture: u64,
     /// What the last touch did or why it did nothing, for the hint line.
@@ -724,6 +725,7 @@ impl PadsTab {
             copied: None,
             sound: 0,
             shown_pad: None,
+            shown_type: st.picked_type(),
             gesture: None,
             next_gesture: GESTURE_BASE,
             note: None,
@@ -740,9 +742,9 @@ impl PadsTab {
             .unwrap_or(rows[0])
     }
 
-    /// The row picked in the Pad list of a Sample pad.
+    /// The row picked in the Pad list as it is shown.
     pub fn row(&self, ui: &Ui) -> Row {
-        self.row_of(ui, PadType::Sample)
+        self.row_of(ui, self.shown_type)
     }
 
     /// What Q-Links 1 to 4 turn on the pad picked, for the hint line
@@ -785,6 +787,16 @@ impl PadsTab {
 
     /// Shows `st`.
     pub fn update(&mut self, ui: &mut Ui, st: &PadsState) {
+        // Keep Tune on Tune when moving between a sample and a loop.
+        // Their lists put the same controls at different indices.
+        let kind = st.picked_type();
+        if self.shown_type != kind {
+            let selected = kind.index_of(self.row(ui)).unwrap_or(0);
+            if let Some(list) = ui.get_mut::<SettingList>(LIST) {
+                list.selected = selected;
+            }
+            self.shown_type = kind;
+        }
         if self.shown_pad != Some(st.pad) {
             self.shown_pad = Some(st.pad);
             if let Some(s) = st.sound_of_picked() {

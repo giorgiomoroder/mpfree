@@ -2096,6 +2096,24 @@ fn shape(s: &mut PlaySample, shape: impl FnOnce(&mut Pad)) {
     apply(s, &a);
 }
 
+#[test]
+fn losing_the_ladders_drive_knob_leaves_the_wheel_on_the_next_visible_control() {
+    let mut s = play(false);
+    open(&mut s, Section::Filter);
+    shape(&mut s, |p| {
+        p.filter.kind = FilterKind::Ladder;
+        p.filter.poles = 4;
+    });
+    let drive = Row::Drive.place();
+    let list = s.ui.get_mut::<SettingList>(play_tab::LIST).unwrap();
+    assert!(list.panel.as_ref().unwrap().has_row(drive));
+    list.selected = drive;
+    shape(&mut s, |p| p.filter.kind = FilterKind::LowPass);
+    let list = s.ui.get::<SettingList>(play_tab::LIST).unwrap();
+    assert!(!list.panel.as_ref().unwrap().has_row(drive));
+    assert_eq!(s.tab.row(&s.ui), Row::FilterEnv);
+}
+
 fn filter_chip(s: &PlaySample) -> String {
     let c = s.ui.get::<SectionChips>(play_tab::SECTIONS).unwrap();
     let i = Section::ALL.iter().position(|x| *x == Section::Filter);
@@ -2352,6 +2370,13 @@ fn what_moves_the_filter_shows_every_move_and_turns_them() {
         "A hit now: the hardest opens to 4.00 kHz, the softest starts at 250 Hz and \
          opens to 435 Hz (key at the root, before the random)."
     );
+    // The wheel picks a row of the hidden list, before any edit.
+    s.ui.get_mut::<SettingList>(play_tab::LIST)
+        .unwrap()
+        .selected = 1;
+    on(&mut s, play_tab::LIST, EventKind::Select(1));
+    let m = s.ui.get::<FilterMoves>(play_tab::MOVES_VIEW).unwrap();
+    assert!(!m.cutoff[0].picked && m.cutoff[1].picked);
     // Q-Link 1 turns key track, a knob's drag the row it is on.
     let st = s.state.clone();
     let a = s.tab.qlink(&mut s.ui, &st, 0, 10, false).unwrap();
@@ -2378,6 +2403,35 @@ fn what_moves_the_filter_shows_every_move_and_turns_them() {
     on(&mut s, play_tab::MOVES_VIEW, EventKind::Tab(1));
     assert_eq!(s.tab.section(), Section::Movement);
     assert_eq!(s.tab.view(), play_tab::View::Main);
+}
+
+#[test]
+fn holding_a_filter_move_turns_its_own_knob_on_both_sides() {
+    let mut s = play(false);
+    open(&mut s, Section::Filter);
+    shape(&mut s, |p| p.filter.kind = FilterKind::LowPass);
+    on(&mut s, play_tab::LIST, EventKind::Tab(Row::Moves.place()));
+    let knobs: Vec<_> =
+        s.ui.targets()
+            .into_iter()
+            .filter(|t| t.widget == play_tab::MOVES_VIEW && t.target.id == "knob")
+            .collect();
+    assert_eq!(knobs.len(), play_tab::MOVES.len());
+    for t in knobs {
+        let (x, y) = t.target.centre();
+        let index = t.target.index;
+        let down = s.ui.touch(9, Touch::Down, x, y).unwrap();
+        s.tab.action(&mut s.ui, &down, &s.state);
+        assert_eq!(s.tab.row(&s.ui), play_tab::MOVES[index]);
+        let ev = s.ui.held_step(1, false).expect("a held move");
+        assert_eq!(ev.widget, play_tab::MOVES_VIEW);
+        assert_eq!(ev.kind, EventKind::Step { index, delta: 1 });
+        let edit = s.tab.action(&mut s.ui, &ev, &s.state).unwrap();
+        apply(&mut s, &edit);
+        s.ui.touch(9, Touch::Up, x, y);
+        assert!(!s.ui.holding());
+        s.tab.lift();
+    }
 }
 
 /// The Filter section's Q-Links follow the type (the Ladder's Drive in

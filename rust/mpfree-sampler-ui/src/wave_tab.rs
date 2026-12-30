@@ -1735,7 +1735,14 @@ impl WaveTab {
                 list.controls = controls;
                 list.panel = Some(panel);
                 list.typed = Vec::new();
-                list.buttons = Vec::new();
+                // Original and Spray shape move as the part and grain
+                // mode change. The wheel push presses them just as a tap.
+                list.buttons = list
+                    .controls
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, c)| matches!(c.look, Look::Button(_)).then_some(i))
+                    .collect();
                 list.selected = list.selected.min(n - 1);
             }
             return;

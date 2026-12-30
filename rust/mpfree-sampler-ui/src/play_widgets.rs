@@ -1371,6 +1371,10 @@ impl FilterMoves {
         Rect::new(row.x + MOVE_NAME_W, row.y + 6, 44, 44)
     }
 
+    fn knob_hit(row: Rect) -> Rect {
+        Self::knob_rect(row).inset_xy(-10, -6)
+    }
+
     fn jump_rect(row: Rect, text: &str) -> Rect {
         let w = 24 + 8 * text.chars().count() as i32;
         Rect::new(row.x + MOVE_NAME_W + MOVE_KNOB_W - w - 8, row.y + 13, w, 30)
@@ -1588,7 +1592,7 @@ impl Widget for FilterMoves {
         for (rect, row) in self.row_rects(r) {
             if let Some(i) = row.index {
                 out.push(
-                    Target::drag("knob", i, row.name.clone(), FilterMoves::knob_rect(rect))
+                    Target::drag("knob", i, row.name.clone(), FilterMoves::knob_hit(rect))
                         .towards(0, -60)
                         .disabled_if(row.faint),
                 );
@@ -1603,6 +1607,25 @@ impl Widget for FilterMoves {
             }
         }
         out
+    }
+
+    // The default held-wheel gesture steps only draggable targets.
+    fn steps(&self, t: &Target) -> bool {
+        t.id == "knob" && t.enabled
+    }
+
+    fn step(&mut self, t: &Target, delta: i32, r: Rect) -> Option<EventKind> {
+        // A different pad may have disabled the knob under the finger.
+        (delta != 0
+            && self.steps(t)
+            && self
+                .row_rects(r)
+                .iter()
+                .any(|(_, row)| row.index == Some(t.index) && !row.faint))
+        .then_some(EventKind::Step {
+            index: t.index,
+            delta,
+        })
     }
 
     fn touch(&mut self, finger: u64, phase: Touch, x: i32, y: i32, r: Rect) -> Option<EventKind> {
@@ -1622,11 +1645,7 @@ impl Widget for FilterMoves {
                     }
                 }
                 let i = row.index?;
-                if !row.faint
-                    && FilterMoves::knob_rect(rect)
-                        .inset_xy(-10, -6)
-                        .contains(x, y)
-                {
+                if !row.faint && FilterMoves::knob_hit(rect).contains(x, y) {
                     self.drag = Some((finger, i, y));
                 }
                 Some(EventKind::Select(i))

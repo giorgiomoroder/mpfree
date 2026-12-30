@@ -85,6 +85,8 @@ pub struct PadBar {
     /// before anything else there: the Sample page's Memory (sampler plan
     /// step 22c-3b).
     pub stepper: Option<BarStepper>,
+    /// The current value above the hand while holding a panel control.
+    pub held_readout: Option<String>,
     /// Each finger down on the stepper: it acts when one lifts still on
     /// the part it landed on (layout spec 1a).
     press: Fingers<Press>,
@@ -170,6 +172,7 @@ impl PadBar {
             layers: Vec::new(),
             layer_on: 0,
             stepper: None,
+            held_readout: None,
             press: Fingers::new(),
         }
     }
@@ -445,15 +448,16 @@ impl Widget for PadBar {
             r.h - 12,
         );
         let (top, bottom) = text.take_top(text.h / 2 + 2);
+        let held = self.held_readout.as_deref();
         cx.text(
             FontId::Bold,
             t.size_title + 1.0,
             top,
             Align::Left,
-            t.text,
-            &self.title,
+            if held.is_some() { t.accent } else { t.text },
+            held.unwrap_or(&self.title),
         );
-        if self.nameable {
+        if self.nameable && held.is_none() {
             // A dotted line under the title: it can be typed.
             let w = cx
                 .measure(FontId::Bold, t.size_title + 1.0, &self.title)
@@ -469,7 +473,7 @@ impl Widget for PadBar {
         if !chips.is_empty() {
             // The hit played kit layers too: the kit note beside the
             // title, the chips in the subtitle's place.
-            if let Some(note) = &self.kit_note {
+            if let Some(note) = self.kit_note.as_ref().filter(|_| held.is_none()) {
                 let w = cx.measure(FontId::Bold, t.size_title + 1.0, &self.title);
                 let beside = Rect::new(top.x + w + 12, top.y, (top.w - w - 12).max(0), top.h);
                 cx.text(

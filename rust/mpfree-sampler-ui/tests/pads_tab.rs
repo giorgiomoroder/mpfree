@@ -580,6 +580,28 @@ fn footer(s: &PadsSample) -> Option<(String, bool)> {
 }
 
 #[test]
+fn the_wheel_keeps_tune_across_sample_and_loop_lists() {
+    let mut s = pads(PAD);
+    let tune = Row::ALL.iter().position(|&r| r == Row::Tune).unwrap();
+    s.ui.get_mut::<SettingList>(pads_tab::LIST)
+        .unwrap()
+        .selected = tune;
+    for kind in [PadType::Loop, PadType::Sample] {
+        let a = switch(&mut s, kind).unwrap();
+        apply(&mut s, &a);
+        assert_eq!(s.tab.row(&s.ui), Row::Tune);
+        let before = s.project.pad(PAD).unwrap().tune_cents;
+        let a = s.tab.wheel(&mut s.ui, &s.state, 1).unwrap();
+        apply(&mut s, &a);
+        assert!(s.project.pad(PAD).unwrap().tune_cents > before);
+    }
+    // A type without Tune starts on the first visible row.
+    let a = switch(&mut s, PadType::Instrument).unwrap();
+    apply(&mut s, &a);
+    assert_eq!(s.tab.row(&s.ui), Row::Engine);
+}
+
+#[test]
 fn the_type_switch_makes_a_sample_a_loop_and_back_one_undo_step_each() {
     let mut s = pads(PAD);
     pick(&mut s, PAD);

@@ -414,6 +414,7 @@ impl Desk<'_> {
             }
             gui::FromUi::UndoReady(ready) => app.set_undo_ready(ready),
             gui::FromUi::Overlay(on) => app.set_overlay(on),
+            gui::FromUi::SampleEditing(on) => app.set_sample_editing(on),
             gui::FromUi::Recall(on) => app.set_recall(on),
             gui::FromUi::Outline(shown) => app.set_outline(shown),
             gui::FromUi::PageSeen(page) => app.page_seen(&page),

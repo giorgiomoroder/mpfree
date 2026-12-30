@@ -107,6 +107,7 @@ use mpfree_sampler_ui::recorder::{
 };
 use mpfree_sampler_ui::send;
 use mpfree_sampler_ui::slice_tool::{self, ChopAction};
+use mpfree_sampler_ui::sound_panel::SOUND;
 use mpfree_sampler_ui::source::{cache_file, SourceView};
 use mpfree_sampler_ui::wave_tab::{
     self, duration_text, mode_label, Tool, WaveAction, WaveState, WaveTab,
@@ -129,6 +130,14 @@ use crate::stick_sounds::{OnStick, StickSounds};
 use crate::views::Summary;
 use mpfree_fx::{CapturePoint, StripId};
 use mpfree_sampler_ui::command::{Lands, Recorded};
+
+/// Only one of the three areas on Sample owns the wheel at a time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WaveFocus {
+    Memory,
+    Region,
+    Sound,
+}
 
 /// The Wave tab's page.
 pub const PAGE: &str = "Sample";
@@ -1293,9 +1302,7 @@ pub struct SamplePage {
     /// plan step 22c-3c).
     on_stick_now: (mpsc::Sender<OnStickNow>, Receiver<OnStickNow>),
     look_in: f32,
-    /// The wheel's row is the Memory stepper on the bar, the page's first
-    /// row (sampler plan step 22c-3b), not the panel's.
-    memory_row: bool,
+    wave_focus: WaveFocus,
     /// The bar's Memory stepper is owed a redraw (a save, Dev's Pads from
     /// the stick): drawn on the next tick that shows the page.
     memory_stale: bool,
@@ -1546,7 +1553,7 @@ impl SamplePage {
             wholes: mpsc::channel(),
             on_stick_now: mpsc::channel(),
             look_in: 0.0,
-            memory_row: false,
+            wave_focus: WaveFocus::Region,
             memory_stale: false,
             in_files: HashSet::new(),
             left_out: Vec::new(),
@@ -2457,6 +2464,7 @@ impl SamplePage {
     /// wheel picks rows of, and - / + step (`app::RowKey`).
     fn list(&self) -> Option<&'static str> {
         Some(match self.page() {
+            PAGE if self.wave_focus == WaveFocus::Sound => SOUND,
             PAGE => wave_tab::REGION,
             PLAY_PAGE => play_tab::LIST,
             AUTO_PAGE => auto_tab::LIST,
@@ -2476,42 +2484,45 @@ impl SamplePage {
     /// then gets, for the GUI to hand on as a touch. None when the page
     /// has no list or the row did not move.
     pub fn pick_row(&mut self, ui: &mut Ui, delta: i32) -> Option<UiEvent> {
-        let name = self.list()?;
-        let editing = self.editing;
-        // The bar's Memory stepper is the Sample page's first row, above
-        // the panel's (sampler plan step 22c-3b).
-        if name == wave_tab::REGION && self.memory_stepper().is_some() {
-            if self.memory_row {
-                if delta <= 0 {
-                    return None;
+        let active = self.list()?;
+        let wave = self.page() == PAGE;
+        // One path through Memory, the current tool and Sound. Some
+        // panels omit rows entirely (e.g. Drive on a non-Ladder filter).
+        // Count only visible stops, even when several detents arrive together.
+        let mut path = Vec::new();
+        if wave && self.memory_stepper().is_some() {
+            path.push((wave_tab::BAR, mpfree_sampler_ui::widgets::STEPPER));
+        }
+        let lists = if wave {
+            &[wave_tab::REGION, SOUND][..]
+        } else {
+            std::slice::from_ref(&active)
+        };
+        for &name in lists {
+            if let Some(l) = ui.get::<SettingList>(name) {
+                for k in 0..l.rows.len() {
+                    if l.panel.as_ref().is_none_or(|p| p.has_row(k)) {
+                        path.push((name, k));
+                    }
                 }
-                self.memory_row = false;
-                self.show_memory(ui);
-                let l = ui.get_mut::<SettingList>(name)?;
-                let last = l.rows.len().checked_sub(1)? as i64;
-                let k = i64::from(delta - 1).clamp(0, last) as usize;
-                l.editing = editing;
-                l.selected = k;
-                return Some(UiEvent {
-                    widget: name.to_string(),
-                    kind: EventKind::Select(k),
-                });
-            }
-            if delta < 0 && ui.get::<SettingList>(name).is_some_and(|l| l.selected == 0) {
-                return Some(UiEvent {
-                    widget: wave_tab::BAR.to_string(),
-                    kind: EventKind::Select(mpfree_sampler_ui::widgets::STEPPER),
-                });
             }
         }
-        let l = ui.get_mut::<SettingList>(name)?;
-        let last = l.rows.len().checked_sub(1)? as i64;
-        let k = (l.selected as i64 + i64::from(delta)).clamp(0, last) as usize;
-        l.editing = editing;
-        if k == l.selected {
+        let current = if wave && self.wave_focus == WaveFocus::Memory {
+            (wave_tab::BAR, mpfree_sampler_ui::widgets::STEPPER)
+        } else {
+            (active, ui.get::<SettingList>(active)?.selected)
+        };
+        let at = path.iter().position(|&row| row == current).unwrap_or(0);
+        let last = path.len().checked_sub(1)?;
+        let (name, k) = path[at.saturating_add_signed(delta as isize).min(last)];
+        if (name, k) == current || delta == 0 {
             return None;
         }
-        l.selected = k;
+        if name != wave_tab::BAR {
+            let l = ui.get_mut::<SettingList>(name)?;
+            l.editing = self.editing;
+            l.selected = k;
+        }
         Some(UiEvent {
             widget: name.to_string(),
             kind: EventKind::Select(k),
@@ -2530,7 +2541,7 @@ impl SamplePage {
             _ => return None,
         };
         // The Memory stepper picked: a tap on its ‹ or ›.
-        if self.memory_row && self.memory_stepper().is_some() {
+        if self.wave_focus == WaveFocus::Memory && self.memory_stepper().is_some() {
             use mpfree_sampler_ui::widgets::{STEPPER_LESS, STEPPER_MORE};
             let arrow = if delta < 0 {
                 STEPPER_LESS
@@ -2542,6 +2553,7 @@ impl SamplePage {
                 kind: EventKind::Tab(arrow),
             });
         }
+        self.turned();
         let index = ui.get::<SettingList>(name)?.selected;
         Some(UiEvent {
             widget: name.to_string(),
@@ -2552,7 +2564,7 @@ impl SamplePage {
     /// The picked row is a button (the Pad list's Effects): the wheel's
     /// push presses it, as a tap would, instead of opening it for the wheel.
     pub fn button_row(&self, ui: &Ui) -> Option<UiEvent> {
-        if self.memory_row {
+        if self.page() == PAGE && self.wave_focus == WaveFocus::Memory {
             return None;
         }
         let name = self.list()?;
@@ -2566,6 +2578,14 @@ impl SamplePage {
             widget: name.to_string(),
             kind,
         })
+    }
+
+    pub fn sound_editing(&self, ui: &Ui) -> bool {
+        self.editing
+            && self.list() == Some(SOUND)
+            && ui
+                .get::<SettingList>(SOUND)
+                .is_some_and(|l| l.selected != 0)
     }
 
     /// The wheel's push opened (true) or closed the picked row.
@@ -3174,11 +3194,25 @@ impl SamplePage {
             self.refresh_if_stale(ui);
             return;
         }
-        // A touch on the panel picks its row there: the wheel leaves the
-        // bar's Memory stepper.
-        if self.memory_row && ev.widget == wave_tab::REGION {
-            self.memory_row = false;
-            self.show_memory(ui);
+        // The widget selects the control on touch. Wheel picks go through
+        // this same path. A faint control only explains why it is disabled.
+        if matches!(ev.widget.as_str(), wave_tab::REGION | SOUND) {
+            let focus = if ev.widget == SOUND {
+                WaveFocus::Sound
+            } else {
+                WaveFocus::Region
+            };
+            let picked = match ev.kind {
+                EventKind::Select(k) => ui.get::<SettingList>(&ev.widget).is_some_and(|l| {
+                    l.selected == k || !l.controls.get(k).is_some_and(|c| c.faint)
+                }),
+                _ => true,
+            };
+            if picked && self.wave_focus != focus {
+                self.wave_focus = focus;
+                self.show_memory(ui);
+                self.show_editing(ui);
+            }
         }
         // The bar's Memory stepper (sampler plan step 22c-3b): its name
         // picks it, ‹ and › step the sound's rule.
@@ -10409,7 +10443,7 @@ impl SamplePage {
         Some(BarStepper {
             label: "Memory".to_string(),
             value: memory_word(s.memory).to_string(),
-            picked: self.memory_row,
+            picked: self.wave_focus == WaveFocus::Memory,
             faint,
         })
     }
@@ -10419,11 +10453,11 @@ impl SamplePage {
     /// is drawn.
     fn show_memory(&mut self, ui: &mut Ui) {
         let stepper = self.memory_stepper();
-        if stepper.is_none() && self.memory_row {
-            self.memory_row = false;
+        if stepper.is_none() && self.wave_focus == WaveFocus::Memory {
+            self.wave_focus = WaveFocus::Region;
         }
         let stepper = stepper.map(|s| BarStepper {
-            picked: self.memory_row,
+            picked: self.wave_focus == WaveFocus::Memory,
             ..s
         });
         use mpfree_sampler_ui::widgets::PadBar;
@@ -10435,13 +10469,18 @@ impl SamplePage {
                 b.stepper = stepper;
             }
         }
-        let outlined = !self.memory_row;
-        if ui
-            .get::<SettingList>(wave_tab::REGION)
-            .is_some_and(|l| l.outlined != outlined)
-        {
-            if let Some(l) = ui.get_mut::<SettingList>(wave_tab::REGION) {
-                l.outlined = outlined;
+        for (name, focus) in [
+            (wave_tab::REGION, WaveFocus::Region),
+            (SOUND, WaveFocus::Sound),
+        ] {
+            let outlined = self.wave_focus == focus;
+            if ui
+                .get::<SettingList>(name)
+                .is_some_and(|l| l.outlined != outlined)
+            {
+                if let Some(l) = ui.get_mut::<SettingList>(name) {
+                    l.outlined = outlined;
+                }
             }
         }
     }
@@ -10450,7 +10489,7 @@ impl SamplePage {
     /// says (the canvas's "the row picked"), the rule and what it does, or
     /// why it can't change.
     pub fn memory_hint(&self) -> Option<String> {
-        if !self.memory_row {
+        if self.wave_focus != WaveFocus::Memory {
             return None;
         }
         let st = self.memory_stepper()?;
@@ -10473,7 +10512,7 @@ impl SamplePage {
         let Some(st) = self.memory_stepper() else {
             return;
         };
-        self.memory_row = true;
+        self.wave_focus = WaveFocus::Memory;
         if let Some(why) = st.faint {
             self.told.push(why);
         }
@@ -10488,7 +10527,7 @@ impl SamplePage {
         let Some(st) = self.memory_stepper() else {
             return;
         };
-        self.memory_row = true;
+        self.wave_focus = WaveFocus::Memory;
         if let Some(why) = st.faint {
             self.told.push(why);
             self.show_memory(ui);

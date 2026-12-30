@@ -343,10 +343,26 @@ fn external_gear_is_offered_with_a_midi_out_and_starts_on_its_channel() {
     // Gear picked but the MIDI out gone: Start waits and the page says so.
     let mut g = screen("rec-auto-gear");
     assert_eq!(buttons(&g).1, [true, true]);
+    g.tab.settings.gear = Some(15);
     g.state.gear = None;
     let st = g.state.clone();
     g.tab.update(&mut g.ui, &st);
     assert_eq!(bar(&g).0, "Auto-sample: no MIDI out for the gear");
     assert_eq!(buttons(&g).1, [false, true]);
     assert_eq!(press(&mut g, 0), None);
+    // The missing port must not lock the other rows, or strand the
+    // wheel on channel 16 when each detent arrives separately.
+    let lo = g.tab.settings.lo;
+    g.ui.get_mut::<SettingList>(auto_tab::LIST)
+        .unwrap()
+        .selected = Row::Lowest.index();
+    g.tab.wheel(&mut g.ui, &g.state, 1);
+    assert_eq!(g.tab.settings.lo, lo + 1);
+    assert_eq!(g.tab.settings.gear, Some(15));
+    assert_eq!(press(&mut g, 0), None);
+    g.ui.get_mut::<SettingList>(auto_tab::LIST)
+        .unwrap()
+        .selected = Row::Source.index();
+    g.tab.wheel(&mut g.ui, &g.state, -1);
+    assert_eq!(g.tab.settings.gear, None);
 }
