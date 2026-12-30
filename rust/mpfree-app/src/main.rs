@@ -49,6 +49,8 @@
 //!                      44.1 kHz, 128-frame periods, 3 periods, as the stock app
 //!                      does) and logs every underrun and late period
 //!   --preview DIR      host only: draws sample screens to new PNG files in DIR
+//!   --preview-sampler  maps the demo sound to keys and saves sampler.png
+//!                      in the current directory without opening any devices
 //!   --vision protan|deutan|tritan|grey
 //!                      with --preview or --contact-sheet: the screens as
 //!                      someone with that kind of colour blindness sees them,
@@ -17995,6 +17997,27 @@ fn write_png(
     Ok(())
 }
 
+/// A bounded launcher check. Exercise the real editor and its shortcut
+/// without opening sound, input or screen devices held by another app.
+fn preview_sampler() -> Result<(), String> {
+    use mpfree_sampler::model::{Keys, KeysPlay};
+    use mpfree_sampler_ui::{sample, send};
+    let mut player = gui::sample_sampler(Fonts::embedded());
+    player.on_event(mpfree_ui::UiEvent {
+        widget: send::SEND.into(),
+        kind: mpfree_ui::EventKind::Tab(send::TO_KEYS),
+    });
+    let kit = player.sample.project(0).ok_or("missing preview kit")?;
+    let keys = kit.pad(sample::PAD).and_then(|p| p.keys);
+    if !keys.is_some_and(|k| k == Keys::all(k.root)) || kit.keys_play() != KeysPlay::Keygroups {
+        return Err("preview sound did not map across the keyboard".into());
+    }
+    let (w, h) = player.ui.size();
+    let mut canvas = SoftCanvas::new(w, h);
+    player.ui.paint(&mut canvas);
+    write_png(Path::new("sampler.png"), &canvas, None)
+}
+
 /// Sample screens as PNG files in a new or empty folder: the one-shot steps'
 /// console, and every page of the pad player. No devices are opened.
 fn preview(o: &Options) -> Result<(), String> {
@@ -18500,6 +18523,14 @@ fn main() {
     // for the plugin sandbox (plugins.rs), before anything else starts.
     let mut raw = std::env::args_os().skip(1);
     match raw.next() {
+        // Return before hardware initialization, report files or background jobs.
+        Some(a) if a == "--preview-sampler" && raw.len() == 0 => {
+            if let Err(e) = gui::on_screens_stack(preview_sampler) {
+                eprintln!("Sampler preview: {e}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Some(a) if a == plugins::SUBCOMMAND => std::process::exit(plugins::serve(raw)),
         // `mpfree copy-image FROM TO`: a creator stick's backup copy, run by
         // its root service (imagecopy.rs), before anything else starts.
