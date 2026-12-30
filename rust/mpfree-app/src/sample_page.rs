@@ -2594,6 +2594,15 @@ impl SamplePage {
         self.show_editing(ui);
     }
 
+    /// End a wheel edit before a different set of region controls takes
+    /// its place. A Tune edit in the adjacent Sound panel stays active.
+    pub fn finish_region_edit(&mut self, ui: &mut Ui, out: &mut Vec<FromUi>) {
+        if self.editing && self.page() == PAGE && self.wave_focus == WaveFocus::Region {
+            self.set_editing(ui, false);
+            out.push(FromUi::SampleEditing(false));
+        }
+    }
+
     /// The page's list shows whether the wheel changes its picked row.
     pub fn show_editing(&self, ui: &mut Ui) {
         let Some(name) = self.list() else {
@@ -3153,7 +3162,9 @@ impl SamplePage {
                     "Hit a pad with a sound to edit it,",
                     "or turn SHIFT + wheel or press - / + for the next one.",
                     "",
-                    if self.editor == Editor::Play {
+                    if self.editor == Editor::Wave {
+                        "Hold an empty pad and press REC to record onto it, or use Browse to load a sound."
+                    } else if self.editor == Editor::Play {
                         "To give this pad a sound: ‹ Pads or PROG EDIT, then Browse for."
                     } else {
                         "To give this pad a sound: the Pads tab, Browse, then Load."
@@ -8540,6 +8551,16 @@ impl SamplePage {
         self.tab.as_ref().is_some_and(|t| t.recorder().recording)
     }
 
+    pub fn trim_recorder_open(&self) -> bool {
+        self.page() == PAGE
+            && self.tool() == Tool::Trim
+            && self.tab.as_ref().is_some_and(WaveTab::recorder_open)
+    }
+
+    pub fn trim_options_open(&self) -> bool {
+        self.tab.as_ref().is_some_and(WaveTab::options_open)
+    }
+
     /// The recorder's settings now (the recorder row's and its Input
     /// section's; the defaults at first).
     /// Sets the recorder's settings at once (tests: what the Input
@@ -10692,6 +10713,9 @@ impl SamplePage {
         self.lines.push(format!("sample: no take: {why}"));
         self.told.push(why.clone());
         self.here_no = Some((why, HERE_NO_SECONDS));
+        if let Some(tab) = self.tab.as_mut() {
+            tab.open_recorder(ui);
+        }
         self.feed_recorder(ui, 0.0);
     }
 

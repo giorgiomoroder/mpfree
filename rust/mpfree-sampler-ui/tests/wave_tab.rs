@@ -642,61 +642,76 @@ fn tap_apply(s: &mut Sample, id: &str, label: &str) {
     }
 }
 
+fn tap_toolbar(s: &mut Sample, widget: &str) {
+    let r = s.ui.rect_of(widget).unwrap();
+    for phase in [Touch::Down, Touch::Up] {
+        if let Some(ev) = s.ui.touch(7, phase, r.x + r.w / 2, r.y + r.h / 2) {
+            assert_eq!(s.tab.action(&mut s.ui, &ev, &s.state), None);
+        }
+    }
+    s.tab.lift();
+}
+
 #[test]
 fn the_settings_are_a_panel_of_controls_under_a_full_width_wave() {
-    let s = sample();
+    let mut s = sample();
     let wave = s.ui.rect_of(wave_tab::WAVE).unwrap();
     let band = s.ui.rect_of(wave_tab::REGION).unwrap();
     let q = s.ui.rect_of(wave_tab::QLINKS[0]).unwrap();
-    // The wave runs the width up to the Q-Link column; the panel is under
-    // it, as wide, 242 pixels high.
     assert!(wave.w >= 1100, "{wave:?}");
     assert!(wave.right() < q.x);
-    assert_eq!((band.x, band.h), (wave.x, 242));
+    assert_eq!(wave.h, 242);
+    assert_eq!((band.x, band.h), (wave.x, 268));
     assert!(band.y > wave.bottom());
-    // The Sound section is on the band's right, as tall, up to the wave's
-    // right edge.
     let sound = s.ui.rect_of(sound_panel::SOUND).unwrap();
     assert_eq!(
         (sound.y, sound.h, sound.w),
-        (band.y, band.h, sound_panel::WIDTH)
+        (band.y, band.h, sound_panel::ROOMIER_WIDTH)
     );
     assert!(sound.x > band.right());
     assert_eq!(sound.right(), wave.right());
-    let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
-    let panel = list
-        .panel
-        .as_ref()
-        .expect("the Wave page's list is a panel");
-    let titles: Vec<&str> = panel.sections.iter().map(|s| s.title.as_str()).collect();
-    assert_eq!(titles, ["Mode", "Gain and fades", "Options"]);
-    // Every setting is on it once, in the order the wheel walks them:
-    // section by section, line by line, left to right.
-    let placed: Vec<usize> = panel
-        .place(band, &list.controls)
-        .iter()
-        .map(|p| p.row)
-        .collect();
-    assert_eq!(placed, (0..Row::ALL.len()).collect::<Vec<_>>());
-    // Its controls sit inside it and never overlap.
-    let targets: Vec<_> =
-        s.ui.targets()
-            .into_iter()
-            .filter(|t| t.widget == wave_tab::REGION)
-            .map(|t| t.target)
+    // Mode stays put. The second section shares its space with Options.
+    let mut seen = Vec::new();
+    for (second, expected) in [
+        ("Gain and fades", vec![0, 1, 2, 3, 4, 5, 6]),
+        ("Options", vec![0, 1, 2, 7, 8, 9]),
+    ] {
+        if second == "Options" {
+            tap_toolbar(&mut s, wave_tab::OPTIONS);
+        }
+        let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
+        let panel = list.panel.as_ref().unwrap();
+        let titles: Vec<_> = panel.sections.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Mode", second]);
+        let placed: Vec<_> = panel
+            .place(band, &list.controls)
+            .iter()
+            .map(|p| p.row)
             .collect();
-    assert!(targets.len() >= 16, "{}", targets.len());
-    for (i, a) in targets.iter().enumerate() {
-        assert_eq!(band.intersect(a.rect), a.rect, "{} sticks out", a.label);
-        for b in &targets[i + 1..] {
-            assert!(
-                a.rect.intersect(b.rect).is_empty(),
-                "{} overlaps {}",
-                a.label,
-                b.label
-            );
+        assert_eq!(placed, expected, "wheel order");
+        seen.extend(placed);
+        let targets: Vec<_> =
+            s.ui.targets()
+                .into_iter()
+                .filter(|t| t.widget == wave_tab::REGION)
+                .map(|t| t.target)
+                .collect();
+        assert!(targets.len() >= 12, "{second} targets: {}", targets.len());
+        for (i, a) in targets.iter().enumerate() {
+            assert_eq!(band.intersect(a.rect), a.rect, "{} sticks out", a.label);
+            for b in &targets[i + 1..] {
+                assert!(
+                    a.rect.intersect(b.rect).is_empty(),
+                    "{} overlaps {}",
+                    a.label,
+                    b.label
+                );
+            }
         }
     }
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, (0..Row::ALL.len()).collect::<Vec<_>>());
     // What can't be used now is faint: Loop mode keeps its loop.
     assert!(!control(&s, "choice", "Loop: Off").enabled);
     assert!(control(&s, "choice", "Loop: Ping-pong").enabled);
@@ -743,13 +758,14 @@ fn the_panel_answers_a_finger_as_its_controls_look() {
     assert_eq!(gestures[0], gestures[1], "one undo step");
     let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
     assert_eq!(list.selected, Row::Gain.index(), "the wheel is on it now");
-    // The switch turns Reverse over; the button asks for Normalize.
-    tap_apply(&mut s, "switch", "Reverse");
-    assert!(region(&s).reverse);
+    // Normalize stays with Gain. Reverse and both selectors live in Options.
     assert_eq!(
         tap(&mut s, "button", wave_tab::NORMALIZE_BUTTON),
         [WaveAction::Normalize { pad: PAD, layer: 0 }]
     );
+    tap_toolbar(&mut s, wave_tab::OPTIONS);
+    tap_apply(&mut s, "switch", "Reverse");
+    assert!(region(&s).reverse);
     // Selectors step round; Snap changes nothing in the project.
     tap_apply(&mut s, "more", "Channels ›");
     assert_eq!(
@@ -1068,6 +1084,8 @@ fn the_recorder_row_records_and_the_panel_is_input_while_rec_is_on() {
     use mpfree_sampler_ui::recorder::{self, Recorder, RecorderAction, RecorderView};
     let mut s = sample();
     let st = s.state.clone();
+    assert!(s.ui.rect_of(recorder::RECORDER).is_none());
+    tap_toolbar(&mut s, wave_tab::RECORD_BUTTON);
     let row = s.ui.rect_of(recorder::RECORDER).unwrap();
     let bar = s.ui.rect_of(wave_tab::BAR).unwrap();
     let wave = s.ui.rect_of(wave_tab::WAVE).unwrap();
@@ -1223,7 +1241,7 @@ fn the_tools_strip_sits_over_the_wave_and_picks_a_tool() {
     let mut s = sample();
     let st = s.state.clone();
     // Trim, Slice, Warp and Grain, at the left of the overview's row,
-    // between the recorder row and the wave; Trim (the page) is in use.
+    // above the wave. Trim (the page) is in use.
     let strip = s.ui.rect_of(wave_tab::TOOLS).unwrap();
     let over = s.ui.rect_of(wave_tab::OVERVIEW).unwrap();
     let wave = s.ui.rect_of(wave_tab::WAVE).unwrap();

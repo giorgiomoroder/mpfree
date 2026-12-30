@@ -45,12 +45,11 @@ use mpfree_sampler::model::{
     ChannelPick, ChopMode, Fade, GrainSprayShape, Loop, LoopMode, ModelError, PlayMode, Project,
     Region, SourceId, WARP_BPM,
 };
-use mpfree_ui::layout;
 use mpfree_ui::numpad::NumberAsk;
 use mpfree_ui::wave::{
     Beats, GrainSpan, LaneCell, Marker, MarkerKind, Peaks, WaveOverview, WaveView, Waveform,
 };
-use mpfree_ui::{Color, ColorKey, EventKind, Paint, Rect, Role, Ui, UiEvent};
+use mpfree_ui::{Color, ColorKey, EventKind, Paint, Role, Ui, UiEvent};
 
 use crate::grain_tab::{self, CloudNow};
 use crate::grain_tool::{self, GrainPart};
@@ -60,7 +59,7 @@ use crate::slice_tool::{self, ChopAction, ChopState, SliceTool};
 use crate::sound_panel::{self, SoundPanel};
 use crate::source::SourceView;
 use crate::warp_tool::{self, Tapped, WarpTool};
-use crate::widgets::{KnobCard, PadBar, Setting, SettingList, ToolStrip};
+use crate::widgets::{ButtonRow, KnobCard, PadBar, Setting, SettingList, ToolStrip};
 use mpfree_sampler::engine::GrainView;
 
 /// Widget names the tab adds. The app's own are `header` and `hint`.
@@ -77,16 +76,28 @@ pub const QLINKS: [&str; 4] = ["smp-q1", "smp-q2", "smp-q3", "smp-q4"];
 /// The tools strip over the wave ([`Tool`]).
 pub const TOOLS: &str = "smp-tools";
 
-/// The tab's page: the app's header, the pad bar, the recorder row
-/// ([`crate::recorder`]) over the tools strip, the overview (with the zoom
-/// in its corner) and the Keep card ([`crate::recorder::KeepCard`], over
-/// the wave's right end since Jay's device notes of 20 Nov 2026, in the
-/// zoom card's place), the waveform
-/// across the page, the panel of settings under it with the Sound section
-/// on its right, the Q-Link cards on the right, and the app's hint line.
+/// Trim's two switches. Recorder reveals the controls without starting a take.
+pub const OPTIONS: &str = "smp-options-btn";
+pub const RECORD_BUTTON: &str = "smp-record-btn";
+
+/// Trim shares its right-hand panel between Gain and fades and Options.
+/// Opening Recorder trades the overview for Keep and makes room above the
+/// wave for the recorder controls. The waveform width and zoom stay put.
 pub const LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
-                          row(col(smp-recorder:64, row(smp-tools:360, smp-overview:*, smp-keep:340):56, smp-wave:*, \
-                          row(smp-region:*, smp-sound:340):242):*, \
+                          row(col(row(smp-tools:384, smp-overview:*, smp-options-btn:146, smp-record-btn:148):60, \
+                          smp-wave:*, row(smp-region:*, smp-sound:460):268):*, \
+                          col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
+
+const RECORD_LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
+                            row(col(row(smp-tools:384, smp-keep:*, smp-options-btn:146, smp-record-btn:148):60, \
+                            smp-recorder:64, smp-wave:*, row(smp-region:*, smp-sound:460):268):*, \
+                            col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
+
+// The other tools need the wider settings panel. Keep their tools strip
+// in exactly the same place as Trim so a second tap lands on the same tool.
+const TOOL_LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
+                          row(col(row(smp-tools:384, smp-overview:*, smp-keep:340):60, smp-recorder:64, \
+                          smp-wave:*, row(smp-region:*, smp-sound:340):242):*, \
                           col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
 
 // The pad editor had tabs over its pages, the editors for the pad picked;
@@ -734,6 +745,9 @@ pub struct WaveTab {
     sound: SoundPanel,
     /// What the recorder row shows; while it records, the panel is Input.
     rec: RecorderView,
+    /// Trim view preferences, independent of the selected pad and tool.
+    recorder_open: bool,
+    options_open: bool,
     /// The tool in use.
     tool: Tool,
     /// The Grain tool's part open.
@@ -790,9 +804,12 @@ impl WaveTab {
         let labels: Vec<&str> = Tool::ALL.iter().map(|t| t.label()).collect();
         ui.add(TOOLS, ToolStrip::new(&labels));
         ui.add(RECORDER, Recorder::new());
-        let sound = SoundPanel::add(ui);
+        ui.add(OPTIONS, ButtonRow::new(&["Options"]));
+        ui.add(RECORD_BUTTON, ButtonRow::new(&["Recorder"]));
+        let mut sound = SoundPanel::add(ui);
+        sound.set_roomier(ui, true);
         ui.add_page(name, LAYOUT)?;
-        let wave = slot(ui, WAVE).ok_or("no waveform slot")?;
+        let wave = ui.rect_on(name, WAVE).ok_or("no waveform slot")?;
         let mut tab = WaveTab {
             name: name.to_string(),
             bank: None,
@@ -804,6 +821,8 @@ impl WaveTab {
             wave_w: Waveform::wave_rect(wave).w,
             sound,
             rec: RecorderView::default(),
+            recorder_open: false,
+            options_open: false,
             tool: Tool::default(),
             grain_part: GrainPart::default(),
             grain_route: 0,
@@ -828,6 +847,67 @@ impl WaveTab {
         self.tool
     }
 
+    /// Is Trim showing Reverse, Snap and Channels in place of Gain and fades?
+    pub fn options_open(&self) -> bool {
+        self.tool == Tool::Trim && self.options_open && !self.rec.recording
+    }
+
+    /// Whether the recorder controls are on screen. The other tools always show them.
+    pub fn recorder_open(&self) -> bool {
+        self.tool != Tool::Trim || self.recorder_open
+    }
+
+    /// Expose settings for a hardware REC press, including a failed start.
+    pub fn open_recorder(&mut self, ui: &mut Ui) {
+        if !self.recorder_open {
+            self.recorder_open = true;
+            self.arrange(ui);
+        }
+    }
+
+    fn recording(&self) -> bool {
+        // REC is already lit while waiting for a threshold or a bar. The
+        // live waveform can arrive or clear separately from that flag.
+        self.rec.recording || self.live.is_some()
+    }
+
+    // Change only this page, without dismissing a modal or reopening the
+    // editor. Repeated level/status updates must not rebuild its layout.
+    fn arrange(&mut self, ui: &mut Ui) {
+        self.recorder_open |= self.recording();
+        let trim = self.tool == Tool::Trim;
+        let layout = match (trim, self.recorder_open) {
+            (false, _) => TOOL_LAYOUT,
+            (true, false) => LAYOUT,
+            (true, true) => RECORD_LAYOUT,
+        };
+        self.sound.set_roomier(ui, trim);
+        if ui.layout_of(&self.name) != Some(layout) {
+            ui.add_page(&self.name, layout).expect("wave layout");
+        }
+        if trim {
+            let options = if self.options_open() {
+                "Done"
+            } else {
+                "Options"
+            };
+            let recorder = if self.recorder_open {
+                "Close"
+            } else {
+                "Recorder"
+            };
+            for (name, label) in [(OPTIONS, options), (RECORD_BUTTON, recorder)] {
+                if let Some(w) = ui.get_mut::<ButtonRow>(name) {
+                    w.labels[0] = label.into();
+                    w.enabled[0] = !self.recording();
+                }
+            }
+        }
+        if ui.page() == self.name && ui.has_focus() && ui.focused().is_none() {
+            ui.clear_focus();
+        }
+    }
+
     /// Picks tool `tool` (the app's way in: SAMPLE EDIT, a device check,
     /// Chop to pads).
     pub fn set_tool(&mut self, ui: &mut Ui, st: &WaveState, tool: Tool) {
@@ -841,9 +921,11 @@ impl WaveTab {
         self.gesture = None;
         if let Some(list) = ui.get_mut::<SettingList>(REGION) {
             list.selected = 0;
+            list.editing = false;
         }
         self.show_tools(ui);
         self.update(ui, st);
+        self.arrange(ui);
     }
 
     /// The Grain tool's part open.
@@ -1078,9 +1160,20 @@ impl WaveTab {
             w.view = v;
         }
         self.show_tools(ui);
-        if was != self.rec.recording || self.rec.recording {
+        if was != self.rec.recording {
+            // The same row number now names a different control.
+            self.lift();
+            if let Some(list) = ui.get_mut::<SettingList>(REGION) {
+                list.selected = 0;
+                list.editing = false;
+            }
+        }
+        if was || self.rec.recording {
             self.show_list(ui, st);
             self.show_cards(ui, st);
+        }
+        if was != self.rec.recording {
+            self.arrange(ui);
         }
     }
 
@@ -1178,7 +1271,11 @@ impl WaveTab {
         // The next sound shown starts zoomed out.
         self.shown = None;
         self.bend.clear();
+        let started = self.live.is_none();
         self.live = Some((frames, span));
+        if started && !self.rec.recording {
+            self.arrange(ui);
+        }
         self.sync_overview(ui);
     }
 
@@ -1186,6 +1283,9 @@ impl WaveTab {
     /// [`WaveTab::update`] shows it.
     pub fn end_live(&mut self, ui: &mut Ui) {
         if self.live.take().is_some() {
+            if !self.rec.recording {
+                self.arrange(ui);
+            }
             if let Some(w) = ui.get_mut::<Waveform>(WAVE) {
                 w.set_playheads(&[]);
             }
@@ -1239,11 +1339,20 @@ impl WaveTab {
                 Some(_) => format!("{} · new", st.pad_name),
                 None => format!("Pad {pad} · {}{layer}", st.pad_name),
             };
-            let mut about = vec![if st.source_name == st.pad_name {
-                format!("Source {}", short_id(st.source.id))
+            let mut about = Vec::new();
+            if self.tool == Tool::Trim {
+                if !st.source_name.is_empty() && st.source_name != st.pad_name {
+                    about.push(st.source_name.clone());
+                }
+            } else if st.source_name == st.pad_name {
+                about.push(format!("Source {}", short_id(st.source.id)));
             } else {
-                format!("Source {} ({})", st.source_name, short_id(st.source.id))
-            }];
+                about.push(format!(
+                    "Source {} ({})",
+                    st.source_name,
+                    short_id(st.source.id)
+                ));
+            }
             if let (Some(bpm), Some(fpb)) = (src.tempo, st.frames_per_beat()) {
                 let bars = st.frames as f64 / fpb / 4.0;
                 if (bars - bars.round()).abs() < 0.02 && bars.round() >= 1.0 {
@@ -1750,14 +1859,27 @@ impl WaveTab {
         let r = &st.region;
         let rows = self.rows(st);
         let controls = self.controls(st);
-        let panel = panel();
+        let panel = panel(self.tool == Tool::Trim, self.options_open());
         if let Some(list) = ui.get_mut::<SettingList>(REGION) {
             list.right = mode_label(r.mode).to_string();
             list.rows = rows;
             list.controls = controls;
+            if !panel.has_row(list.selected) {
+                list.selected = if self.options_open() {
+                    Row::Reverse
+                } else {
+                    Row::Gain
+                }
+                .index();
+                list.editing = false;
+            }
+            list.buttons = if self.options_open() {
+                Vec::new()
+            } else {
+                vec![Row::Normalize.index()]
+            };
             list.panel = Some(panel);
             list.typed = Vec::new();
-            list.buttons = vec![Row::Normalize.index()];
         }
     }
 
@@ -1893,6 +2015,19 @@ impl WaveTab {
     /// What a touch on one of the tab's widgets asks for; None for touches
     /// on other widgets, or that only change what the tab shows.
     pub fn action(&mut self, ui: &mut Ui, ev: &UiEvent, st: &WaveState) -> Option<WaveAction> {
+        if matches!(ev.widget.as_str(), OPTIONS | RECORD_BUTTON) {
+            if ev.kind == EventKind::Tab(0) && self.tool == Tool::Trim && !self.recording() {
+                self.lift();
+                if ev.widget == OPTIONS {
+                    self.options_open = !self.options_open;
+                    self.show_list(ui, st);
+                } else {
+                    self.recorder_open = !self.recorder_open;
+                }
+                self.arrange(ui);
+            }
+            return None;
+        }
         if ev.widget == sound_panel::SOUND {
             if let Some((row, delta)) = self.sound.grain_step(ev) {
                 // The Grain chip's four are the region's, as the Q-Links'.
@@ -2678,43 +2813,49 @@ impl WaveTab {
     }
 }
 
-/// The panel: the settings in three sections across the band under the
-/// wave, left of the Sound section (the one Sample page, 18 Nov; the
-/// widths of the mockup Jay approved on 17 Nov, the Warp section gone to
-/// the Warp page and Options shared out).
-fn panel() -> Panel {
+/// Trim keeps the row IDs stable across switches. Only the two visible
+/// sections participate in touch targets and wheel navigation.
+fn panel(trim: bool, options: bool) -> Panel {
     let it = |k: Row| Item::new(k.index());
-    Panel {
-        sections: vec![
-            Section::new(
-                "Mode",
-                340,
-                vec![
-                    vec![it(Row::Mode)],
-                    vec![it(Row::Loop).labelled(), it(Row::Crossfade).wide(78)],
-                ],
-            )
-            .note("how a hit plays"),
-            Section::new(
-                "Gain and fades",
-                234,
-                vec![
-                    vec![it(Row::Gain), it(Row::FadeIn), it(Row::FadeOut)],
-                    vec![it(Row::Normalize)],
-                ],
-            ),
-            Section::new(
-                "Options",
-                174,
-                vec![
-                    vec![it(Row::Reverse)],
-                    vec![it(Row::Snap).labelled()],
-                    vec![it(Row::Channels).labelled()],
-                ],
-            )
-            .from_top(),
-        ],
+    let mut sections = vec![
+        Section::new(
+            "Mode",
+            340,
+            vec![
+                vec![it(Row::Mode)],
+                vec![it(Row::Loop).labelled(), it(Row::Crossfade).wide(78)],
+            ],
+        )
+        .note("how a hit plays"),
+        Section::new(
+            "Gain and fades",
+            234,
+            vec![
+                vec![it(Row::Gain), it(Row::FadeIn), it(Row::FadeOut)],
+                vec![it(Row::Normalize)],
+            ],
+        ),
+        Section::new(
+            "Options",
+            174,
+            vec![
+                vec![it(Row::Reverse)],
+                vec![it(Row::Snap).labelled()],
+                vec![it(Row::Channels).labelled()],
+            ],
+        )
+        .from_top(),
+    ];
+    if trim {
+        sections.remove(if options { 1 } else { 2 });
+        sections[0].note.clear();
+        sections[0].width = 374;
+        sections[1].width = 260;
+        for section in &mut sections {
+            section.set_roomier();
+        }
     }
+    Panel { sections }
 }
 
 /// Where `now` (frames) sits in `list` (ms), 0 to 1: its nearest entry's
@@ -2806,13 +2947,83 @@ pub fn pad_color(pad: usize) -> Color {
     crate::widgets::PAD_COLORS[pad % crate::widgets::PAD_COLORS.len()]
 }
 
-/// Where `name` sits on a page laid out by [`LAYOUT`], whichever page shows.
-fn slot(ui: &Ui, name: &str) -> Option<Rect> {
-    let node = layout::parse(LAYOUT).ok()?;
-    let (w, h) = ui.size();
-    let g = ui.theme.gap;
-    layout::solve(&node, Rect::new(0, 0, w, h).inset(g), g)
-        .into_iter()
-        .find(|(n, _)| n == name)
-        .map(|(_, r)| r)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sample::{wave_sample, Sample};
+    use mpfree_ui::{Fonts, Touch};
+
+    fn tap(s: &mut Sample, name: &str) {
+        let r = s.ui.rect_of(name).unwrap();
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        let ev = s.ui.touch(1, Touch::Down, x, y).unwrap();
+        assert_eq!(ev.kind, EventKind::Tab(0));
+        assert!(s.tab.action(&mut s.ui, &ev, &s.state).is_none());
+        s.ui.touch(1, Touch::Up, x, y);
+    }
+
+    #[test]
+    fn trim_switches_only_the_visible_rows_and_releases_a_hidden_edit() {
+        let mut s = wave_sample(Fonts::embedded()).unwrap();
+        let list = s.ui.get_mut::<SettingList>(REGION).unwrap();
+        list.selected = Row::Normalize.index();
+        list.editing = true;
+        for (selected, hidden) in [(Row::Reverse, Row::Normalize), (Row::Gain, Row::Snap)] {
+            tap(&mut s, OPTIONS);
+            let list = s.ui.get::<SettingList>(REGION).unwrap();
+            let panel = list.panel.as_ref().unwrap();
+            assert_eq!(list.selected, selected.index());
+            assert!(!list.editing);
+            assert!(panel.has_row(selected.index()) && !panel.has_row(hidden.index()));
+            assert_eq!(panel.sections.len(), 2);
+            assert_eq!(
+                (panel.sections[0].width, panel.sections[1].width),
+                (374, 260)
+            );
+            assert_eq!(
+                list.buttons.contains(&Row::Normalize.index()),
+                !s.tab.options_open()
+            );
+        }
+    }
+
+    #[test]
+    fn recorder_opens_behind_an_overlay_and_stays_visible_until_closed() {
+        let mut s = wave_sample(Fonts::embedded()).unwrap();
+        let page = s.tab.name.clone();
+        let wave = s.ui.rect_of(WAVE).unwrap();
+        let tools = s.ui.rect_of(TOOLS).unwrap();
+        assert!(s.ui.rect_of(RECORDER).is_none());
+        tap(&mut s, OPTIONS);
+        s.ui.add_page("overlay", "col(header, hint)").unwrap();
+        s.ui.show("overlay").unwrap();
+        let mut rec = RecorderView {
+            recording: true,
+            waiting: true,
+            ..Default::default()
+        };
+        s.tab.set_recorder(&mut s.ui, rec.clone(), &s.state);
+        assert_eq!(s.ui.page(), "overlay");
+        s.ui.show(&page).unwrap();
+        assert!(s.tab.recorder_open());
+        assert!(s.ui.rect_of(recorder::KEEP).is_some() && s.ui.rect_of(OVERVIEW).is_none());
+        assert!(s.ui.rect_of(WAVE).unwrap().h < wave.h);
+        rec.waiting = false;
+        s.tab.set_recorder(&mut s.ui, rec, &s.state);
+        for button in [OPTIONS, RECORD_BUTTON] {
+            assert!(!s.ui.get::<ButtonRow>(button).unwrap().enabled[0]);
+        }
+        s.tab
+            .set_recorder(&mut s.ui, RecorderView::default(), &s.state);
+        assert!(s.tab.options_open() && s.tab.recorder_open());
+        tap(&mut s, RECORD_BUTTON);
+        assert_eq!(s.ui.rect_of(WAVE), Some(wave));
+        for tool in [Tool::Warp, Tool::Slice, Tool::Grain, Tool::Trim] {
+            s.tab.set_tool(&mut s.ui, &s.state, tool);
+            assert_eq!(s.ui.rect_of(TOOLS), Some(tools));
+            assert_eq!(s.ui.rect_of(RECORDER).is_some(), tool != Tool::Trim);
+        }
+        assert!(s.tab.options_open());
+        assert_eq!(s.ui.rect_of(WAVE), Some(wave));
+    }
 }

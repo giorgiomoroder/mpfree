@@ -1356,6 +1356,20 @@ impl Ui {
         !self.held.is_empty()
     }
 
+    /// Cancel the touches owned by a widget whose controls are being
+    /// replaced in place. Other fingers may still be playing or editing.
+    pub fn cancel_touches_on(&mut self, name: &str) {
+        let fingers: Vec<_> = self
+            .fingers
+            .iter()
+            .filter(|(_, wi)| self.widgets[*wi].0 == name)
+            .map(|&(finger, _)| finger)
+            .collect();
+        for finger in fingers {
+            self.touch(finger, Touch::Cancel, 0, 0);
+        }
+    }
+
     /// Mark the held control turned without stepping it (a page that
     /// turns it its own way): the finger's lift is then no tap.
     pub fn held_turned(&mut self) {

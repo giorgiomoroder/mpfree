@@ -1293,16 +1293,18 @@ fn loop_tempo_facts(
     f
 }
 
+/// Which controls the rows under the waveform refer to right now.
+#[derive(Default, PartialEq, Eq)]
+struct SampleRegion {
+    tool: mpfree_sampler_ui::wave_tab::Tool,
+    recording: bool,
+    options: bool,
+}
+
 /// What the Sample and Pads pages' hint depends on ([`Player::sample_after`]):
 /// the keyboard shown, a row that pad hits edit or the kit's Tuning picked,
 /// the Wave page's REC, a take shown, and its Warp, Grain or Slice tool.
-type SampleKeys = (
-    bool,
-    (bool, bool),
-    bool,
-    bool,
-    (bool, bool, bool, bool, bool),
-);
+type SampleKeys = (bool, (bool, bool), SampleRegion, bool, (bool, bool, bool));
 
 pub enum ToUi {
     /// Controller mode (controller_out.rs) is on, as shown, or off.
@@ -3789,13 +3791,7 @@ impl Player {
             screen_row: ("-".to_string(), Tone::Dim),
             timed,
             menu_editing: false,
-            sample_keys: (
-                false,
-                (false, false),
-                false,
-                false,
-                (false, false, false, false, false),
-            ),
+            sample_keys: SampleKeys::default(),
             here_chip: None,
             sample_qlinks: String::new(),
             sample_live: false,
@@ -10425,9 +10421,11 @@ impl Player {
                     format!("Hit a pad to chop it   ·   tap a slice: hear it   ·   Q-Links 1-4: setting, slice, its start, first pad   ·   \
                      {ROWS_HINT}   ·   SHIFT + - / +: zoom")
                 }
+                View::Sample if self.sample.trim_recorder_open() => {
+                    "Choose a source and set when recording starts and ends   ·   Tap REC to arm".into()
+                }
                 View::Sample if self.sample.page() == sample_page::PAGE => {
-                    format!("Hit a pad to edit it   ·   Q-Links 1-4: Start, End, loop   ·   {ROWS_HINT}   ·   \
-                     SHIFT + - / +: zoom")
+                    "Wheel to select   ·   Push and turn to edit   ·   SHIFT + − / + to zoom".into()
                 }
                 View::Pads if self.perform.shown && self.ui.page() == crate::perform_tab::PAGE => {
                     let names = self.perform_names();
@@ -14866,16 +14864,27 @@ impl Player {
         let keys = (
             self.sample.play_keys_shown(),
             (self.sample.play_takes_pads(&self.ui), tuning),
-            self.sample.recorder_on(),
+            SampleRegion {
+                tool: self.sample.tool(),
+                recording: self.sample.recorder_on(),
+                options: self.sample.trim_options_open(),
+            },
             self.sample.take_shown().is_some(),
             (
-                self.sample.warp_tool(),
-                self.sample.grain_tool(),
-                self.sample.slice_tool(),
+                self.sample.trim_recorder_open(),
                 self.sample.grain_mod_part(),
                 self.sample.grain_original(),
             ),
         );
+        // A row number can now mean something else, e.g. Fade in becomes
+        // Threshold on REC. Never carry a held finger or wheel edit over.
+        if keys.2 != self.sample_keys.2 && self.view == View::Sample {
+            self.ui
+                .cancel_touches_on(mpfree_sampler_ui::wave_tab::REGION);
+            self.tell_held();
+            self.sample
+                .finish_region_edit(&mut self.ui, &mut self.outbox);
+        }
         // The Wave page's REC take is named on the REC chip by where it
         // goes, which its Onto can change while it records.
         if let Some(t) = self.rec.pad.filter(|t| t.here) {
@@ -32156,6 +32165,8 @@ fn button_play() -> u8 {
 }
 
 mod patches;
+#[cfg(test)]
+mod roomier_tests;
 mod steps_cont;
 
 #[cfg(test)]
@@ -50781,6 +50792,8 @@ mod tests {
             list.rows.iter().map(|r| r.name.clone()).collect()
         };
         p.tick(0.033);
+        ev(&mut p, wave_tab::RECORD_BUTTON, EventKind::Tab(0));
+        assert!(p.ui.rect_of(recorder::RECORDER).is_some());
         // The line input off: REC can't start a take, and says why.
         assert_eq!(row(&p).cannot.as_deref(), Some(sample_page::RECORDER_OFF));
         ev(&mut p, recorder::RECORDER, EventKind::Tab(0));
@@ -50950,11 +50963,15 @@ mod tests {
         let (_, _, heads, marks) = wave(&p);
         assert!(heads.is_empty() && marks > 0, "{heads:?} {marks}");
         assert!(!bar(&p).ends_with(" · recording"), "{}", bar(&p));
-        assert!(
-            hint(&p).contains("Q-Links 1-4: Start, End, loop"),
-            "{}",
-            hint(&p)
-        );
+        // The recorder stays open. Its hint now explains setup and the
+        // Q-Link cards themselves show the restored trim controls.
+        assert!(hint(&p).starts_with("Choose a source"), "{}", hint(&p));
+        for (i, mark) in wave_tab::Mark::ALL.into_iter().enumerate() {
+            let card =
+                p.ui.get::<mpfree_sampler_ui::widgets::KnobCard>(wave_tab::QLINKS[i])
+                    .unwrap();
+            assert_eq!(card.label, format!("Q-Link {} · {}", i + 1, mark.label()));
+        }
         // A held pad's take waiting for PLAY shows on the row with REC lit,
         // and the row's REC calls it off; REC again takes onto A7. The old
         // take's end, heard late, leaves the row's take armed.
@@ -51022,7 +51039,7 @@ mod tests {
     }
 
     /// What the arm knows of the transport, for [`rec_desk`].
-    fn rec_now_in(state: mpfree_transport::State) -> crate::rec_arm::Now {
+    pub(super) fn rec_now_in(state: mpfree_transport::State) -> crate::rec_arm::Now {
         crate::rec_arm::Now {
             state,
             overdub: false,
@@ -51103,7 +51120,7 @@ mod tests {
     /// `desk.rs` does it, with `arm` and the transport `now`: the page's
     /// asks go to the arm and what it does comes back. Views go back at
     /// once; how many were sent.
-    fn rec_desk(
+    pub(super) fn rec_desk(
         p: &mut Player,
         arm: &mut crate::rec_arm::RecArm,
         now: &crate::rec_arm::Now,
@@ -51202,6 +51219,8 @@ mod tests {
         p.tick(0.033);
         assert_eq!(status(&p), "next take stays here");
         let before = pads(&p);
+        ev(&mut p, wave_tab::RECORD_BUTTON, EventKind::Tab(0));
+        assert!(p.ui.rect_of(recorder::RECORDER).is_some());
         // REC: the take goes at once; the chip names the take it makes.
         let stopped = rec_now_in(mpfree_transport::State::Stopped);
         let mut arm = crate::rec_arm::RecArm::default();
@@ -51240,11 +51259,7 @@ mod tests {
         assert_eq!(p.sample.take_shown().as_deref(), Some("Take 1"));
         let bar = p.ui.get::<PadBar>(wave_tab::BAR).unwrap();
         assert_eq!(bar.title, "Take 1 · new");
-        assert!(
-            bar.subtitle.ends_with(" · stereo · 1.50 s"),
-            "one take: no count; {}",
-            bar.subtitle
-        );
+        assert_eq!(bar.subtitle, "stereo · 1.50 s", "one take, no ID or count");
         assert_eq!(status(&p), "next take stays here");
         assert!(
             hint(&p).starts_with("Tap the wave: hear the take"),
@@ -52100,14 +52115,21 @@ mod tests {
         let mut p = sample_sampler(Fonts::embedded());
         open_sample(&mut p, sample_page::Editor::Wave);
         let keep = |p: &Player| p.ui.get::<KeepCard>(recorder::KEEP).unwrap().view.clone();
-        // Over the wave's right end, beside the overview (Jay's device
-        // notes, 20 Nov 2026), no longer on the recorder row.
+        // Opening Recorder puts Keep in place of the overview.
+        use mpfree_sampler_ui::wave_tab;
+        assert!(p.ui.rect_of(recorder::KEEP).is_none());
+        let overview = p.ui.rect_of(wave_tab::OVERVIEW).unwrap();
+        let toggle = p.ui.rect_of(wave_tab::RECORD_BUTTON).unwrap();
+        for phase in [Touch::Down, Touch::Up] {
+            p.touch(7, phase, toggle.x + toggle.w / 2, toggle.y + toggle.h / 2);
+        }
+        assert!(p.ui.rect_of(wave_tab::OVERVIEW).is_none());
         let card = |p: &Player| {
             let r = p.ui.rect_of(recorder::KEEP).unwrap();
-            let wave = p.ui.rect_of(mpfree_sampler_ui::wave_tab::WAVE).unwrap();
+            let wave = p.ui.rect_of(wave_tab::WAVE).unwrap();
             let row = p.ui.rect_of(recorder::RECORDER).unwrap();
-            assert!(r.y >= row.bottom() && r.bottom() <= wave.y, "{r:?}");
-            assert_eq!(r.right(), wave.right());
+            assert_eq!(r, overview);
+            assert!(r.bottom() <= row.y && row.bottom() <= wave.y, "{r:?}");
             (r.x + r.w / 2, r.y + r.h / 2)
         };
         // The audio loop's answer to the card's asks, with no take

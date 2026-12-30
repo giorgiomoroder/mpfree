@@ -164,10 +164,14 @@ impl Control {
 pub struct Item {
     /// The row (its place in the list's rows).
     pub row: usize,
+    /// Optional short label for painting only. The wheel and touch targets
+    /// continue to announce the row's full name.
+    pub caption: Option<&'static str>,
     /// Its width in pixels; 0 shares what the line's fixed items leave.
     pub width: i32,
     /// The row's name over a choice, selector, stepper or button (a knob
-    /// always has it; a switch has it beside it).
+    /// always has it). In a roomier section a labelled switch sits among
+    /// knobs with its state under it; a plain switch keeps its name beside it.
     pub label: bool,
     /// A knob's name on two lines where one is too narrow for it ("Size /
     /// spray"), so every name reads whole; the knob sits a line lower. A
@@ -188,6 +192,7 @@ impl Item {
     pub fn new(row: usize) -> Item {
         Item {
             row,
+            caption: None,
             width: 0,
             label: false,
             tall: false,
@@ -247,6 +252,8 @@ pub struct Section {
     /// The note's tone: dim, or the Grain tool's amber while Original
     /// plays (sampler step 21).
     pub note_tone: Tone,
+    /// Use larger controls and type in the expanded Sample panel.
+    roomier: bool,
 }
 
 impl Section {
@@ -260,7 +267,12 @@ impl Section {
             from_top: false,
             lit: false,
             note_tone: Tone::Dim,
+            roomier: false,
         }
+    }
+
+    pub(crate) fn set_roomier(&mut self) {
+        self.roomier = true;
     }
 
     pub fn note(mut self, note: &str) -> Section {
@@ -324,6 +336,8 @@ const STEP_W: i32 = 40;
 const KNOB_D: i32 = 52;
 const KNOB_VALUE_H: i32 = 20;
 const KNOB_H: i32 = LABEL_H + 5 + KNOB_D + 5 + KNOB_VALUE_H;
+const ROOMIER_KNOB_H: i32 = 112;
+const ROOMIER_CTRL_H: i32 = 50;
 /// The page's main button.
 const PRIMARY_H: i32 = 84;
 /// A slider's handle.
@@ -361,6 +375,9 @@ pub struct Placed {
     pub control: Rect,
     /// A choice's buttons.
     pub options: Vec<Rect>,
+    caption: Option<&'static str>,
+    roomier: bool,
+    stacked_switch: bool,
 }
 
 impl Placed {
@@ -395,11 +412,15 @@ impl Placed {
         ((x - x0) as f32 / (x1 - x0).max(1) as f32).clamp(0.0, 1.0)
     }
 
-    /// A switch's track, on the item's right.
+    /// The same track position for drawing and touch targets.
     fn switch(&self) -> Rect {
         let c = self.control;
         Rect::new(
-            c.right() - SWITCH_W,
+            if self.stacked_switch {
+                c.x + (c.w - SWITCH_W) / 2
+            } else {
+                c.right() - SWITCH_W
+            },
             c.y + (c.h - SWITCH_H) / 2,
             SWITCH_W,
             SWITCH_H,
@@ -407,11 +428,13 @@ impl Placed {
     }
 }
 
-fn item_h(look: &Look, it: &Item) -> i32 {
+fn item_h(look: &Look, it: &Item, roomier: bool) -> i32 {
     let name = if it.label { LABEL_H + LABEL_GAP } else { 0 };
+    let knob_h = if roomier { ROOMIER_KNOB_H } else { KNOB_H };
     match look {
-        Look::Knob { .. } => KNOB_H + if it.tall { LABEL_H } else { 0 },
+        Look::Knob { .. } => knob_h + if it.tall { LABEL_H } else { 0 },
         Look::Button(_) if it.tall => KNOB_H + LABEL_H,
+        Look::Toggle(_) if roomier && it.label => knob_h,
         Look::Toggle(_) => SWITCH_H,
         _ if it.height > 0 => it.height + name,
         Look::Primary(_) => PRIMARY_H + name,
@@ -420,6 +443,7 @@ fn item_h(look: &Look, it: &Item) -> i32 {
             rows * GRID_H + (rows - 1) * GRID_GAP + name
         }
         Look::Pads(_) => 4 * CELL_H + 3 * CELL_GAP + name,
+        _ if roomier => ROOMIER_CTRL_H + name,
         _ => CTRL_H + name,
     }
 }
@@ -577,7 +601,9 @@ impl Panel {
                 })
                 .collect();
             let slot_h = |slot: &[(Item, &Look)]| {
-                slot.iter().map(|(it, l)| item_h(l, it)).sum::<i32>()
+                slot.iter()
+                    .map(|(it, l)| item_h(l, it, s.roomier))
+                    .sum::<i32>()
                     + STACK_GAP * (slot.len() as i32 - 1).max(0)
             };
             let heights: Vec<i32> = lines
@@ -621,7 +647,7 @@ impl Panel {
                     };
                     let mut iy = y + (h - slot_h(slot)) / 2;
                     for &(it, l) in slot {
-                        let ih = item_h(l, &it);
+                        let ih = item_h(l, &it, s.roomier);
                         let rect = Rect::new(x, iy, w, ih);
                         iy += ih + STACK_GAP;
                         let control = match l {
@@ -646,6 +672,9 @@ impl Panel {
                         };
                         out.push(Placed {
                             row: it.row,
+                            caption: it.caption,
+                            roomier: s.roomier,
+                            stacked_switch: s.roomier && it.label && matches!(l, Look::Toggle(_)),
                             rect,
                             tall: it.tall && matches!(l, Look::Knob { .. } | Look::Button(_)),
                             control,
@@ -691,6 +720,9 @@ pub fn touch(
     (finger, phase, x, y): (u64, Touch, i32, i32),
     r: Rect,
 ) -> Option<EventKind> {
+    // A second finger can switch sections while the first is still down.
+    // Rows remain in the data even when their controls are no longer drawn.
+    drag.take_if(|d| !panel.has_row(d.row));
     match phase {
         Touch::Down => {}
         Touch::Move => {
@@ -993,16 +1025,17 @@ pub fn paint(
             cx.canvas.stroke_round_rect(sr, t.round(12), 1, t.outline);
         }
         let head = sr.inset(PAD).take_top(HEAD_H).0;
+        let title_px = if s.roomier { 15.0 } else { 12.0 };
         cx.text(
             FontId::Bold,
-            12.0,
+            title_px,
             head,
             Align::Left,
             t.accent,
             &s.title.to_uppercase(),
         );
         if !s.note.is_empty() {
-            let tw = cx.measure(FontId::Bold, 12.0, &s.title.to_uppercase());
+            let tw = cx.measure(FontId::Bold, title_px, &s.title.to_uppercase());
             let note = Rect::new(head.x + tw + 8, head.y, (head.w - tw - 8).max(0), head.h);
             let ink = match s.note_tone {
                 Tone::Dim => t.text_dim,
@@ -1030,6 +1063,9 @@ pub fn paint(
             (false, None) => t.accent,
         };
         let on = p.row == selected;
+        let name = p.caption.unwrap_or(name);
+        let label_px = if p.roomier { 16.0 } else { 13.0 };
+        let value_px = if p.roomier { 21.0 } else { 17.0 };
         let (label, _) = p.rect.take_top(LABEL_H);
         match &c.look {
             Look::Knob { pos, bipolar, .. } => {
@@ -1043,9 +1079,10 @@ pub fn paint(
                         label.w,
                         LABEL_H,
                     );
+                    let px = fit(cx, FontId::Sans, label_px, 13.0, line, at.w);
                     cx.text(
                         FontId::Sans,
-                        13.0,
+                        px,
                         at,
                         Align::Center,
                         c.tint
@@ -1056,17 +1093,18 @@ pub fn paint(
                 }
                 let name_h = if p.tall { 2 * LABEL_H } else { LABEL_H };
                 let mid_x = p.rect.x as f32 + p.rect.w as f32 / 2.0;
-                let mid_y = (p.rect.y + name_h + 5) as f32 + KNOB_D as f32 / 2.0;
+                let (diameter, gap) = if p.roomier { (62, 6) } else { (KNOB_D, 5) };
+                let mid_y = (p.rect.y + name_h + gap) as f32 + diameter as f32 / 2.0;
                 knob(
                     cx,
                     (mid_x, mid_y),
-                    KNOB_D as f32,
+                    diameter as f32,
                     *pos,
                     *bipolar,
                     [t.raised.mix(t.outline, 0.5), lit, ink],
                 );
                 let vr = p.rect.take_bottom(KNOB_VALUE_H).0;
-                let px = fit(cx, FontId::Bold, 17.0, 12.0, value, vr.w);
+                let px = fit(cx, FontId::Bold, value_px, 12.0, value, vr.w);
                 cx.text(
                     FontId::Bold,
                     px,
@@ -1088,8 +1126,9 @@ pub fn paint(
                 ..
             } => {
                 if p.control != p.rect {
-                    cx.text(FontId::Sans, 13.0, label, Align::Left, dim, name);
+                    cx.text(FontId::Sans, label_px, label, Align::Left, dim, name);
                 }
+                let option_px = if p.roomier { 16.5 } else { 14.0 };
                 for (i, (o, b)) in options.iter().zip(&p.options).enumerate() {
                     let lit_one = i == *k && !c.faint;
                     cx.canvas.fill_round_rect(
@@ -1104,13 +1143,13 @@ pub fn paint(
                     } else {
                         t.text
                     };
-                    let px = fit(cx, FontId::Bold, 14.0, 11.0, o, b.w - 8);
+                    let px = fit(cx, FontId::Bold, option_px, 11.0, o, b.w - 8);
                     cx.text(FontId::Bold, px, b.inset_xy(4, 0), Align::Center, fg, o);
                 }
             }
             Look::Chip | Look::Stepper => {
                 if p.control != p.rect {
-                    cx.text(FontId::Sans, 13.0, label, Align::Left, dim, name);
+                    cx.text(FontId::Sans, label_px, label, Align::Left, dim, name);
                 }
                 let (less, mid, more) = p.arrows(&c.look);
                 let arrows = if on && editing { t.accent } else { dim };
@@ -1145,8 +1184,21 @@ pub fn paint(
             }
             Look::Toggle(state) => {
                 let sw = p.switch();
-                let text = Rect::new(p.rect.x, p.rect.y, sw.x - p.rect.x - 8, p.rect.h);
-                cx.text(FontId::Bold, 14.0, text, Align::Left, ink, name);
+                if p.stacked_switch {
+                    let px = fit(cx, FontId::Sans, label_px, 12.0, name, label.w);
+                    cx.text(FontId::Sans, px, label, Align::Center, dim, name);
+                    cx.text(
+                        FontId::Bold,
+                        value_px,
+                        p.rect.take_bottom(KNOB_VALUE_H).0,
+                        Align::Center,
+                        if on && editing { t.accent } else { ink },
+                        if *state { "On" } else { "Off" },
+                    );
+                } else {
+                    let text = Rect::new(p.rect.x, p.rect.y, sw.x - p.rect.x - 8, p.rect.h);
+                    cx.text(FontId::Bold, 14.0, text, Align::Left, ink, name);
+                }
                 let on_now = *state && !c.faint;
                 cx.canvas
                     .fill_round_rect(sw, SWITCH_H / 2, if on_now { t.picked() } else { ctrl });
@@ -1176,7 +1228,7 @@ pub fn paint(
                         cx.text(FontId::Sans, 13.0, at, Align::Center, dim, line);
                     }
                 } else if p.control != p.rect {
-                    cx.text(FontId::Sans, 13.0, label, Align::Left, dim, name);
+                    cx.text(FontId::Sans, label_px, label, Align::Left, dim, name);
                 }
                 let primary = matches!(c.look, Look::Primary(_));
                 let (fill, fg, px) = match (primary, c.faint, c.lit) {
@@ -1204,7 +1256,7 @@ pub fn paint(
             }
             Look::Pads(cells) => {
                 if p.control != p.rect {
-                    cx.text(FontId::Sans, 13.0, label, Align::Left, dim, name);
+                    cx.text(FontId::Sans, label_px, label, Align::Left, dim, name);
                 }
                 for (cell, b) in cells.iter().zip(&p.options) {
                     match cell.tint {
@@ -1293,6 +1345,35 @@ pub fn paint(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roomier_sizing_is_local_to_the_section_and_keeps_plain_switches_inline() {
+        let section = Section::new(
+            "Trim",
+            1,
+            vec![vec![Item::new(0)], vec![Item::new(1)], vec![Item::new(2)]],
+        );
+        let controls = [
+            Control::new(Look::Knob {
+                pos: 0.0,
+                steps: 100,
+                bipolar: false,
+            }),
+            Control::new(Look::Button("Normalize".into())),
+            Control::new(Look::Toggle(false)),
+        ];
+        let mut expanded = section.clone();
+        expanded.set_roomier();
+        let panel = Panel {
+            sections: vec![expanded, section],
+        };
+        let placed = panel.place(Rect::new(0, 0, 644, 268), &controls);
+        let heights: Vec<_> = placed.iter().map(|p| p.control.h).collect();
+        assert_eq!(heights, [112, 50, SWITCH_H, KNOB_H, CTRL_H, SWITCH_H]);
+        for p in [&placed[2], &placed[5]] {
+            assert_eq!(p.switch().right(), p.rect.right());
+        }
+    }
 
     /// A slider follows the finger from where it lands (layout spec 1a):
     /// landing anywhere on it moves nothing, and a drag moves the handle

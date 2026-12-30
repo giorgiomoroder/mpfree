@@ -1526,7 +1526,10 @@ impl Widget for SettingList {
 
     /// The held row's value, a step a detent, as its arrows step it.
     fn held_step(&mut self, t: &Target, delta: i32, _fine: bool, _r: Rect) -> Option<EventKind> {
-        if t.index >= self.rows.len() || delta == 0 {
+        if t.index >= self.rows.len()
+            || delta == 0
+            || self.panel.as_ref().is_some_and(|p| !p.has_row(t.index))
+        {
             return None;
         }
         if let Some(Look::Slider { pos }) = self.controls.get(t.index).map(|c| &c.look) {
@@ -2461,6 +2464,38 @@ impl Widget for PadMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hiding_a_section_stops_held_wheel_and_drag_edits() {
+        let r = Rect::new(0, 0, 240, 268);
+        let mut list = SettingList::new("Trim");
+        list.rows.push(Setting {
+            name: "Gain".into(),
+            value: "0 dB".into(),
+        });
+        list.controls.push(Control::new(Look::Knob {
+            pos: 0.5,
+            steps: 100,
+            bipolar: true,
+        }));
+        list.panel = Some(Panel {
+            sections: vec![panel::Section::new(
+                "Gain",
+                1,
+                vec![vec![panel::Item::new(0)]],
+            )],
+        });
+        let held = list.held(120, 134, r).unwrap();
+        assert_eq!(
+            list.touch(1, Touch::Down, 120, 134, r),
+            Some(EventKind::Select(0))
+        );
+        assert!(list.held_step(&held, 1, false, r).is_some());
+        list.panel.as_mut().unwrap().sections.clear();
+        assert_eq!(list.held_step(&held, 1, false, r), None);
+        assert_eq!(list.touch(1, Touch::Move, 120, 100, r), None);
+        assert!(list.drag.is_none());
+    }
 
     /// Sampler step 15e, board 4: with a kit other than the track's shown,
     /// the bar's track's kit chip sits left of what is at its right, the

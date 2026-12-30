@@ -37,6 +37,8 @@ use crate::widgets::{Setting, SettingList};
 pub const SOUND: &str = "smp-sound";
 /// Its width on the page, as the mockup has it.
 pub const WIDTH: i32 = 340;
+/// Width of the expanded Sample page's Sound section.
+pub const ROOMIER_WIDTH: i32 = 460;
 
 /// Gesture ids the section hands out start here, clear of other screens'.
 const GESTURE_BASE: u64 = 0x534E_4400_0000_0000;
@@ -102,6 +104,7 @@ const PARTS_ROW: usize = 0;
 
 pub struct SoundPanel {
     part: Part,
+    roomier: bool,
     /// The layer the Grain part turns (the page's).
     pub layer: usize,
     /// The pad shown, as the app last gave it.
@@ -117,6 +120,7 @@ impl SoundPanel {
         ui.add(SOUND, SettingList::new("Sound"));
         let s = SoundPanel {
             part: Part::Amp,
+            roomier: false,
             layer: 0,
             shown: None,
             gesture: None,
@@ -124,6 +128,14 @@ impl SoundPanel {
         };
         s.show(ui);
         s
+    }
+
+    /// Change the presentation without changing the current part or pad.
+    pub fn set_roomier(&mut self, ui: &mut Ui, enabled: bool) {
+        if self.roomier != enabled {
+            self.roomier = enabled;
+            self.show(ui);
+        }
     }
 
     /// The part open.
@@ -325,11 +337,16 @@ impl SoundPanel {
         let items = (1..=body.len())
             .zip(&body)
             .map(|(k, (_, _, labelled))| {
-                if *labelled {
-                    Item::new(k).labelled()
-                } else {
-                    Item::new(k)
+                let mut item = Item::new(k);
+                item.label = *labelled;
+                if self.roomier {
+                    match self.part.rows().get(k - 1) {
+                        Some(Row::Wow) => item.caption = Some("Wow/flutter"),
+                        Some(Row::Vintage) => item.label = true,
+                        _ => {}
+                    }
                 }
+                item
             })
             .collect();
         let (settings, controls): (Vec<Setting>, Vec<Control>) = std::iter::once((
@@ -347,6 +364,7 @@ impl SoundPanel {
             .map_or(String::new(), |st| match (&st.take, st.slice) {
                 (Some(name), _) => name.clone(),
                 (None, Some(_)) => "what the pad plays".into(),
+                (None, None) if self.roomier => String::new(),
                 (None, None) => format!("pad {}", crate::wave_tab::pad_label(st.pad)),
             });
         // Following a slice to its pad, as drawn: "Sound · slice 3 → A3".
@@ -358,10 +376,17 @@ impl SoundPanel {
             ),
             None => "Sound".into(),
         };
+        let (width, parts) = if self.roomier {
+            (ROOMIER_WIDTH, Item::new(PARTS_ROW).high(52))
+        } else {
+            (WIDTH, Item::new(PARTS_ROW))
+        };
+        let mut section = Section::new(&title, width, vec![vec![parts], items]).note(&note);
+        if self.roomier {
+            section.set_roomier();
+        }
         let panel = Panel {
-            sections: vec![
-                Section::new(&title, WIDTH, vec![vec![Item::new(PARTS_ROW)], items]).note(&note),
-            ],
+            sections: vec![section],
         };
         if let Some(list) = ui.get_mut::<SettingList>(SOUND) {
             list.right = self.part.label().into();
@@ -381,5 +406,61 @@ fn compact(c: Control) -> Control {
             ..c
         },
         _ => c,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{panel, sample};
+    use mpfree_ui::{Fonts, Rect, Theme, Touch};
+
+    #[test]
+    fn roomier_pitch_keeps_held_names_and_centres_the_vintage_switch() {
+        let mut ui = Ui::new(Theme::dark(), Fonts::embedded(), 1280, 800);
+        let mut sound = SoundPanel::add(&mut ui);
+        let (project, view) = sample::project();
+        let state = PlayState::from_project(&project, sample::PAD, |_| view.clone()).unwrap();
+        sound.update(&mut ui, Some(state));
+        sound.open(&mut ui, Part::Pitch);
+        let original = ui.get::<SettingList>(SOUND).unwrap().panel.clone();
+        sound.set_roomier(&mut ui, true);
+        let list = ui.get::<SettingList>(SOUND).unwrap();
+        let panel = list.panel.as_ref().unwrap();
+        let section = &panel.sections[0];
+        assert_eq!(section.width, ROOMIER_WIDTH);
+        assert!(section.note.is_empty());
+        assert_eq!(section.lines[1][1].caption, Some("Wow/flutter"));
+        let names: Vec<_> = list.rows.iter().map(|s| s.name.clone()).collect();
+        let r = Rect::new(12, 40, ROOMIER_WIDTH, 268);
+        let places = panel.place(r, &list.controls);
+        assert!(places[0].options.iter().all(|b| b.h == 52));
+        assert!(places[1..].iter().all(|p| p.rect.h == 112));
+        let wow = places[2].rect;
+        let held = panel::held(panel, &list.controls, &names, (wow.x + 4, wow.y + 4), r).unwrap();
+        assert_eq!(held.label, "Wow & flutter");
+        let vintage = places[4].rect;
+        let track = panel::targets(panel, &list.controls, &names, &[], r)
+            .into_iter()
+            .find(|t| t.id == "switch" && t.index == 4)
+            .unwrap()
+            .rect;
+        let x = vintage.x + vintage.w / 2;
+        assert_eq!(x, track.x + track.w / 2);
+        for y in [vintage.y + 3, track.y + track.h / 2, vintage.bottom() - 3] {
+            assert_eq!(
+                panel::touch(
+                    panel,
+                    &list.controls,
+                    &[],
+                    &mut None,
+                    (1, Touch::Down, x, y),
+                    r
+                ),
+                Some(EventKind::Step { index: 4, delta: 1 })
+            );
+        }
+        sound.set_roomier(&mut ui, false);
+        assert_eq!(ui.get::<SettingList>(SOUND).unwrap().panel, original);
     }
 }
