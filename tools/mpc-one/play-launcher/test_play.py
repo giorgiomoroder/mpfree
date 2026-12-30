@@ -90,6 +90,25 @@ class PlayLauncher(unittest.TestCase):
         self.assertNotEqual(self.launch(), 0)
         self.assertEqual(self.calls.read_text().count("run"), 1)
 
+    def test_five_minutes_separate_runs_and_same_second_tap(self):
+        manifest = json.loads((self.script.parent / "launcher-5min.json").read_text())
+        self.script = Path(shutil.copyfile(self.script, self.folder / manifest["file"]))
+        self.stub("date", "echo 20261229-120000")
+        self.assertEqual(self.launch(), 0)
+        first = self.folder / "session-20261229-120000/player.log"
+        args = first.read_text().splitlines()
+        self.assertIn("--property=RuntimeMaxSec=330s", args)
+        self.assertIn("--unit=mpfree-play-trial.service", args)
+        self.assertIn(f"--property=ExecStopPost={self.bin / 'systemctl'} --no-block start acvs.service", args)
+        self.assertEqual(args[-4:], ["--seconds", "300", "--gain-db", "-24"])
+        self.assertNotEqual(self.launch(), 0)
+        self.stub("date", "echo 20261229-120600")
+        self.assertEqual(self.launch(), 0)
+        second = self.folder / "session-20261229-120600/player.log"
+        self.assertEqual(second.read_text().splitlines(), args)
+        self.assertEqual(first.read_text().splitlines(), args)
+        self.assertEqual(self.calls.read_text().count("run"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
