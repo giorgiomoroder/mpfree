@@ -18403,6 +18403,10 @@ impl Player {
                 .clamp(crate::preview::LEVEL_MIN_DB, crate::preview::LEVEL_MAX_DB);
             let line = format!("preview level: {:.0} dB", self.preview_db);
             self.say(line);
+            self.tell(&format!(
+                "Next audition {:+.0} dB · independent of the master fader",
+                self.preview_db
+            ));
         }
         self.step_browser();
     }
@@ -46173,6 +46177,24 @@ mod tests {
         });
         assert_eq!(p.sample.state().unwrap().region, now);
         assert_eq!(value(&p, Row::Process), warp_tool::PROCESS_TEXT);
+    }
+
+    #[test]
+    fn the_browser_shows_the_next_audition_level_when_qlink_three_turns() {
+        let mut p = browser_samples(Fonts::embedded()).unwrap();
+        p.apply(ToUi::Level { db: -20.0 });
+        for (turn, db) in [(-2, -8), (100, 6), (-100, -40)] {
+            p.apply(ToUi::SampleQLink(2, turn));
+            assert_eq!(p.preview_db, db as f32);
+            assert_eq!(
+                p.ui.get::<Label>("hint").unwrap().text,
+                format!("Next audition {db:+} dB · independent of the master fader")
+            );
+        }
+        assert_eq!(
+            p.ui.get::<MasterBar>(play_page::MASTER).unwrap().fader_db,
+            -20.0
+        );
     }
 
     /// The Play, Pads and Sequencer redesign (Jay, 18 Nov): the browser's
