@@ -1316,6 +1316,8 @@ pub enum ToUi {
     Gear(Option<sample_page::GearOut>),
     /// A line for the terminal and the Events log.
     Line(String),
+    /// Numeric playback diagnostics. Only the screen thread formats the log.
+    OutputCheck(crate::output_check::Report),
     /// Something of the project just opened that the audio loop couldn't
     /// put back (an audio take with no room), a few words: the project
     /// isn't saved over (docs/dev/design/project-safety.md).
@@ -14384,7 +14386,7 @@ impl Player {
             ToUi::PowerPress => self.power_press(),
             ToUi::LetGo => self.let_go_of_fingers(),
             ToUi::ScriptTap(t) => self.script_taps.push_back((t, None)),
-            ToUi::TouchBell | ToUi::Quit => {}
+            ToUi::TouchBell | ToUi::Quit | ToUi::OutputCheck(_) => {}
             ToUi::PerformSet { set, opened } => {
                 self.perform.set_set(*set, opened);
                 self.refresh_perform();
@@ -23063,6 +23065,11 @@ fn send_actions(player: &mut Player, tx: &SyncSender<FromUi>) {
 /// Print a line message and hand any message to the player. True on Quit.
 fn take(player: &mut Player, m: ToUi) -> bool {
     match &m {
+        ToUi::OutputCheck(report) => {
+            println!("{report}");
+            let _ = io::stdout().flush();
+            return false;
+        }
         ToUi::Line(l) | ToUi::Midi(l)
             if !player.launcher
                 || l.starts_with("saving:")

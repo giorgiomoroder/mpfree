@@ -72,5 +72,15 @@ after each run. The 60-second test uses `trial/player.log` and leaves
 the folder in place to prevent a second launch. All three tiles share
 one service name to prevent overlapping sessions.
 
+On the full launcher, look for `output check` in that log. For roughly the
+first five minutes of playback it reports each channel's peak and loudest 100 ms RMS
+in roughly three-second intervals. Idle intervals after the first are
+skipped. The readings use the final digital samples offered to playback,
+including browser preview and output mute. They cannot measure the rear
+volume knob, cable or speaker. The log also shows the current master fader
+and the highest live pad velocity in the interval, including repeats and
+arpeggios. Full Level and the pad curve can change the reported velocity.
+No sound is generated or recorded by this check.
+
 Run `python3 tools/mpc-one/play-launcher/test_play.py` on the workstation
 to check launcher arguments and safeguards with simulated commands.

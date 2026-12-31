@@ -170,6 +170,8 @@ mod modmix;
 mod modpanels;
 mod one_undo;
 mod open_clock;
+mod output_check;
+mod output_levels;
 mod pace;
 mod pad_look;
 mod pad_synths;
@@ -11365,6 +11367,8 @@ fn player_session(
     let (mut hits, mut screen_hits, mut silent_hits, mut clipped, mut repeats) =
         (0u64, 0u64, 0u64, 0u64, 0u64);
     let (mut peak, mut window_peak, mut voices) = (0f32, 0f32, 0usize);
+    // Short, passive check on the launcher only. No audio or filenames in the log.
+    let mut output_check = o.launcher.then(output_check::Check::default);
     let mut used = vec![false; n];
     used[0] = true;
     let mut lat = Latency::new();
@@ -15902,6 +15906,9 @@ fn player_session(
         // down; the arp's repeats flash it.
         let page = app.kit_page();
         for &(pad, v) in &seq.live_hits[..seq.n_live] {
+            if let Some(check) = &mut output_check {
+                check.hit(v);
+            }
             let pad = usize::from(pad);
             // The pad it is on the page; a repeat latched on another page
             // plays unseen.
@@ -15961,6 +15968,9 @@ fn player_session(
                 );
                 rec_pads_arp(to, n, rec, &mut time);
                 if let (Some(pad), ArpNote::On { velocity, .. }) = (lit, n) {
+                    if let Some(check) = &mut output_check {
+                        check.hit(velocity);
+                    }
                     hits += 1;
                     repeats += 1;
                     window_repeats += 1;
@@ -17108,6 +17118,7 @@ fn player_session(
         peak = peak.max(p);
         window_peak = window_peak.max(p);
         // The browser's preview, over everything on the main out.
+        let preview_active = preview.is_some();
         if let Some(pv) = preview.as_mut() {
             if pv.mix(RATE, &mut left, &mut right) {
                 if let Some(done) = preview.take() {
@@ -17145,6 +17156,9 @@ fn player_session(
         if fast {
             export.wait_for_room(i);
         } else {
+            if let Some(check) = &mut output_check {
+                check.observe(&frames, outputs_muted, preview_active);
+            }
             play.write(&frames, i)?;
         }
         // How much the card has queued now sets the next period's deadline
@@ -17301,6 +17315,16 @@ fn player_session(
         }
         if last_timing.elapsed() >= Duration::from_millis(250) {
             last_timing = Instant::now();
+            if let Some(check) = &mut output_check {
+                if check.ready() {
+                    if let Some(report) = check.finish_window(mix.level()) {
+                        out.show(gui::ToUi::OutputCheck(report));
+                    }
+                    if check.done() {
+                        output_check = None;
+                    }
+                }
+            }
             let seconds_left = timed.then(|| o.seconds.saturating_sub(started.elapsed().as_secs()));
             out.show(gui::ToUi::Timing(gui::Timing {
                 hits,
@@ -17449,6 +17473,9 @@ fn player_session(
             stopped_by = if o.launcher { "return to Akai" } else { "STOP" };
             break;
         }
+    }
+    if let Some(report) = output_check.and_then(|mut c| c.finish_window(mix.level())) {
+        out.show(gui::ToUi::OutputCheck(report));
     }
     let summary = play.finish(out)?;
     totals

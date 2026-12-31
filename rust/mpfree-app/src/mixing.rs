@@ -3031,7 +3031,6 @@ impl MixHost {
     }
 
     /// The master fader now, dB.
-    #[cfg(test)]
     pub fn level(&self) -> f32 {
         self.mixer.param(StripId::Master, mx::VOLUME)
     }
