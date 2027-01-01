@@ -12112,6 +12112,9 @@ impl Player {
 
     pub fn enable_launcher(&mut self) {
         self.launcher = true;
+        if let Some(loading) = self.ui.get_mut::<Loading>("loading") {
+            loading.enable_launcher();
+        }
         if let Some(card) = self.power_card() {
             card.launcher = true;
         }

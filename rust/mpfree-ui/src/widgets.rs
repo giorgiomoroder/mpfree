@@ -11,6 +11,8 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+mod launcher_loading;
+
 // ---------------------------------------------------------------- header
 
 /// A status pill on the right of the header.
@@ -1104,6 +1106,7 @@ impl Widget for Label {
 /// what is happening, a progress bar and a hint. A change to the card redraws
 /// only the card.
 pub struct Loading {
+    launcher: bool,
     backdrop: Option<Arc<Image>>,
     backdrop_version: u64,
     /// Drawn over the starry backdrop only (a picture brings its own).
@@ -1126,6 +1129,7 @@ const CARD_H: i32 = 128;
 impl Loading {
     pub fn new(title: &str, subtitle: &str) -> Loading {
         Loading {
+            launcher: false,
             backdrop: None,
             backdrop_version: 0,
             title: title.to_string(),
@@ -1148,6 +1152,12 @@ impl Loading {
 
     pub fn has_backdrop(&self) -> bool {
         self.backdrop.is_some()
+    }
+
+    /// The MPC OS launcher has no boot menu or previous splash to keep.
+    pub fn enable_launcher(&mut self) {
+        self.launcher = true;
+        self.drawn.replace(None);
     }
 
     /// The card, and the hint line under it.
@@ -1230,7 +1240,11 @@ impl Widget for Loading {
     fn changed_parts(&self, r: Rect) -> Option<Vec<Rect>> {
         match *self.drawn.borrow() {
             Some((at, version)) if at == r && version == self.backdrop_version => {
-                Some(vec![Loading::changing_part(r)])
+                Some(vec![if self.launcher {
+                    launcher_loading::status_region(r)
+                } else {
+                    Loading::changing_part(r)
+                }])
             }
             _ => None,
         }
@@ -1241,6 +1255,10 @@ impl Widget for Loading {
         let clip = cx.canvas.clip();
         if clip.intersect(r) == r {
             *self.drawn.borrow_mut() = Some((r, self.backdrop_version));
+        }
+        if self.launcher {
+            launcher_loading::paint(self, cx, r);
+            return;
         }
         match &self.backdrop {
             Some(img) => cx.canvas.draw_image(r.x, r.y, img),
