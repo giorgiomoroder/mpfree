@@ -207,41 +207,57 @@ impl Theme {
         }
     }
 
-    /// Page-local palette for the Sample editor. Keep the player's chosen
-    /// font sizes, control sizes and contrast. Do not add it to the global
-    /// picker or carry fixed colours over from another theme.
+    /// Classic Sample palette and MPC launcher default. Preserve text size,
+    /// control size and accessibility contrast.
     pub fn sample_amber(&self) -> Theme {
+        self.amber_at(0)
+    }
+
+    /// Fade the amber cast toward warm white, keeping selection and status
+    /// colours distinct. Resolve the roles after mixing, then apply contrast.
+    pub fn amber_at(&self, percent: u8) -> Theme {
+        let amount = percent.min(100) as f32 / 100.;
+        let mix = |a, b| Color::rgb(a).mix(Color::rgb(b), amount);
         let t = Theme {
             name: "Sample Amber".into(),
-            bg: Color::rgb(0x100903),
-            surface: Color::rgb(0x271504),
-            raised: Color::rgb(0x412306),
-            outline: Color::rgb(0x88521D),
-            text: Color::rgb(0xFFE2A1),
-            text_dim: Color::rgb(0xFBA14A),
-            text_faint: Color::rgb(0xE68E42),
+            bg: mix(0x100903, 0x090908),
+            surface: mix(0x271504, 0x181816),
+            raised: mix(0x412306, 0x292824),
+            outline: mix(0x88521D, 0x777167),
+            text: mix(0xFFE2A1, 0xFFF8E9),
+            text_dim: mix(0xFBA14A, 0xE7D9C0),
+            text_faint: mix(0xE68E42, 0xC1B59F),
             accent: Color::rgb(0xFFBD58),
             accent2: Color::rgb(0xFF9340),
-            on_accent: Color::rgb(0x100903),
+            on_accent: mix(0x100903, 0x090908),
             good: Color::rgb(0xFFED49),
             warn: Color::rgb(0xFF8144),
             bad: Color::rgb(0xFF6840),
             track: [
-                0xFFBD58, 0xFF9A43, 0xFFE374, 0xFFD79A, 0xFF8543, 0xFFC973, 0xF4A750, 0xFFF0B5,
-            ]
-            .map(Color::rgb),
+                Color::rgb(0xFFBD58),
+                mix(0xFF9A43, 0xE9A968),
+                mix(0xFFE374, 0xFFF0C7),
+                mix(0xFFD79A, 0xF1DBB5),
+                mix(0xFF8543, 0xF59862),
+                mix(0xFFC973, 0xFFD194),
+                mix(0xF4A750, 0xD6AA76),
+                mix(0xFFF0B5, 0xFFF8EA),
+            ],
             radius: 6,
             corners: Corners::Round,
             glow: 0,
             text_glow: 0,
             backdrop: Backdrop::Solid,
-            backdrop_to: Color::rgb(0x271504),
-            backdrop_line: Color::rgb(0x412306),
+            backdrop_to: mix(0x271504, 0x181816),
+            backdrop_line: mix(0x412306, 0x292824),
             tint: 255,
             mode: Mode::Dark,
             ..self.clone()
         }
-        .with_roles(&[(Role::Highlight, 0xFFF6DD), (Role::Record, 0xFF5340)]);
+        .with_roles(&[
+            (Role::Highlight, mix(0xFFF6DD, 0xFFFCF2).xrgb()),
+            (Role::Record, 0xFF5340),
+        ]);
         if self.words >= HIGH_WORDS {
             t.high_contrast()
         } else {
@@ -250,7 +266,7 @@ impl Theme {
     }
 
     pub fn is_sample_amber(&self) -> bool {
-        self.name == "Sample Amber" && self.bg == Color::rgb(0x100903)
+        self.name == "Sample Amber" && self.bg == self.on_accent
     }
 
     /// The default: dark, for a studio, with one blue accent and status colours.
@@ -1722,6 +1738,31 @@ mod tests {
                 assert!(contrast(t.on_accent, t.accent) >= t.words);
             }
             assert_eq!(base, Theme::builtin(name).unwrap());
+        }
+    }
+
+    #[test]
+    fn sample_amber_desaturation_preserves_ink_contrast_and_indicators() {
+        for base in [Theme::dark(), Theme::dark().high_contrast()] {
+            let start = base.sample_amber();
+            assert_eq!(base.amber_at(0), start);
+            let end = base.amber_at(100);
+            assert_eq!(base.amber_at(255), end);
+            assert_eq!(end.bg, Color::rgb(0x090908));
+            assert_eq!(end.text, Color::rgb(0xFFF8E9));
+            for percent in 0..=100 {
+                let t = base.amber_at(percent);
+                assert!(t.is_sample_amber());
+                assert_eq!(t.words, base.words);
+                assert_eq!(t.accent, start.accent);
+                assert_eq!(t.record(), start.record());
+                assert_eq!(t.bank_lamp(), start.bank_lamp());
+                assert_eq!(t.text, start.text.mix(end.text, percent as f32 / 100.));
+                for ink in [t.text, t.text_dim, t.text_faint] {
+                    assert!(contrast(ink, t.raised) >= t.words);
+                }
+                assert!(t.check().is_empty(), "{percent}: {:?}", t.check());
+            }
         }
     }
 

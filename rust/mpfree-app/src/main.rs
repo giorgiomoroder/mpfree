@@ -4324,7 +4324,7 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
         player.set_crash_why(why.clone());
     }
     match load_theme(o) {
-        Ok(t) => player.ui.set_theme(t),
+        Ok(t) => player.set_startup_theme(t),
         Err(e) => {
             out.say(&format!("{e}; using the default theme"));
             player.apply(gui::ToUi::ThemeFallbacks {
@@ -4396,7 +4396,7 @@ fn player(o: &Options, timed: bool) -> Result<(), String> {
         });
         out.show(gui::ToUi::Event(format!("STOP: {e}")));
         if !timed && !o.launcher {
-            // Keep the screen: the error stays up and the console is a tap away.
+            // Keep the error visible. Only the USB startup offers a tap for the console.
             // The power switch is the way out, as for the whole test build.
             out.note(&format!("STOP: {e}"));
             out.note("the app stopped; the screen stays up until the power goes off");

@@ -161,7 +161,13 @@ const LIGHTS: &[CardPlan] = &[
         0,
         &[Item::PadBrightness, Item::HeldPad, Item::EmptyPads],
     ),
-    card("Screen", "on every page", Hue::Cyan, 0, &[Item::Hints]),
+    card(
+        "Screen",
+        "on every page",
+        Hue::Cyan,
+        1,
+        &[Item::Hints, Item::AmberDesaturate],
+    ),
     CardPlan {
         fill: true,
         ..card(
@@ -376,6 +382,7 @@ const LIGHTS_ROWS: &[Item] = &[
     Item::HeldPad,
     Item::EmptyPads,
     Item::Hints,
+    Item::AmberDesaturate,
     Item::PadsShow,
 ];
 const PRESETS_ROWS: &[Item] = &[Item::Preset];
@@ -710,6 +717,13 @@ impl App {
                     return Vec::new();
                 }
                 s.screen_velocity = v;
+            }
+            Item::AmberDesaturate => {
+                let v = (p * 100.0).round() as u8;
+                if v == s.amber_desaturate {
+                    return Vec::new();
+                }
+                s.amber_desaturate = v;
             }
             Item::PadBrightness => {
                 use crate::pad_look::{BRIGHTNESS_MAX, BRIGHTNESS_MIN};
@@ -1230,6 +1244,15 @@ impl App {
                             / f32::from(
                                 crate::pad_look::BRIGHTNESS_MAX - crate::pad_look::BRIGHTNESS_MIN,
                             ),
+                    },
+                )
+            },
+            Item::AmberDesaturate => RowView {
+                value: format!("{} %", s.amber_desaturate),
+                ..row(
+                    "Default launcher theme · amber to grey",
+                    Control::Slider {
+                        pos: f32::from(s.amber_desaturate) / 100.0,
                     },
                 )
             },
@@ -1909,6 +1932,28 @@ mod tests {
         app.prefs_reset();
         assert_eq!(app.settings.text_size, mpfree_ui::TextSize::Compact);
         assert_eq!(app.settings.drag_after.px(), 12);
+    }
+
+    #[test]
+    fn amber_desaturate_accepts_touch_and_wheel_changes_in_screen_and_lights() {
+        let mut app = App::new(44_100, false);
+        app.open_tab(View::Prefs);
+        let row = app.prefs_go_to(Item::AmberDesaturate).unwrap();
+        assert_eq!(app.prefs_tab, PrefsTab::Lights);
+        assert_eq!(app.settings.amber_desaturate, 0);
+        let fx = app.set_value(row, 630);
+        assert!(fx
+            .iter()
+            .any(|e| matches!(e, Effect::Settings(s) if s.amber_desaturate == 63)));
+        assert!(app.save_dirty);
+        app.step_item(row, 1);
+        assert_eq!(app.settings.amber_desaturate, 64);
+        app.set_value(row, 1000);
+        app.step_item(row, 1);
+        assert_eq!(app.settings.amber_desaturate, 100);
+        app.set_value(row, 0);
+        app.step_item(row, -1);
+        assert_eq!(app.settings.amber_desaturate, 0);
     }
 
     /// Screen and lights' rows change the settings, and the pads' look

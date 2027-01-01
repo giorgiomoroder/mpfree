@@ -489,7 +489,7 @@ impl Widget for MasterBar {
         while px > 14.0 && cx.measure(FontId::Bold, px, &self.text) > r.w - 4 {
             px -= 1.0;
         }
-        let b1 = if t.text_size.bigger() {
+        let b1 = if t.text_size.bigger() || t.is_sample_amber() {
             Rect::new(r.x, b1.y, r.w, b1.h)
         } else {
             b1
@@ -498,7 +498,11 @@ impl Widget for MasterBar {
         if self.limit_db > 0.05 {
             // Across the whole bar, as its name: the inside is narrower
             // than the words.
-            let lim = format!("LIM {:.1}", self.limit_db);
+            let lim = if t.is_sample_amber() && !beside {
+                format!("L{:.1}", self.limit_db)
+            } else {
+                format!("LIM {:.1}", self.limit_db)
+            };
             let mut px = t.sized(TextRole::Annotation, SIZE_FLOOR);
             while px > SIZE_FLOOR && cx.measure(FontId::Sans, px, &lim) > r.w - 2 {
                 px -= 1.0;

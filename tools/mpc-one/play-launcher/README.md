@@ -9,6 +9,16 @@ These optional launchers use [Akai's documented app switch](https://github.com/i
 They leave firmware and boot settings alone. The USB creator and its
 3.10.1 startup instructions are a separate way to run MPFree.
 
+## Display
+
+The red startup screen shows the app version, the current loading step and a
+progress bar. It ignores touches until the app is ready. If startup fails,
+the error stays on screen.
+
+The default theme uses amber and bitmap lettering across the player. Open
+**Prefs → Appearance → Screen and lights → Desaturate** to shift the text
+toward warm white and darken the background while keeping amber highlights.
+
 ## Play and save
 
 1. Save in Akai, stop playback and open **Mode → MPFree**. Choose a kit

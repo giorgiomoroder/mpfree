@@ -97,6 +97,8 @@ The line at the foot says how well the words, the dim words and the accent read 
 
 ### Screen and lights
 
+On the MPC One launcher’s default theme, **Desaturate** changes the screen from deep amber at 0% to warm white on near-black at 100%. Amber still marks selections. Drag the slider or turn the wheel to adjust it by one percentage point at a time. MPFree saves this setting.
+
 How the 16 pads on the MPC light, and the help line along the foot of the screen. Every change shows at once.
 
 {{shot: prefs-lights | Prefs, Screen and lights: Hit heat, with pad 6 held.}}

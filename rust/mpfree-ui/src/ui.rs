@@ -732,6 +732,7 @@ impl Ui {
 
     pub fn new(theme: Theme, mut fonts: Fonts, width: i32, height: i32) -> Ui {
         fonts.set_roles(theme.face_body, theme.face_title);
+        fonts.set_sample_bitmap(theme.is_sample_amber());
         crate::sizes::TextSize::set(theme.text_size);
         crate::sizes::ControlSize::set(theme.control_size);
         Ui {
@@ -968,6 +969,7 @@ impl Ui {
     /// ([`crate::TextSize::now`] follows). Redraws everything.
     pub fn set_theme(&mut self, theme: Theme) {
         self.fonts.set_roles(theme.face_body, theme.face_title);
+        self.fonts.set_sample_bitmap(theme.is_sample_amber());
         crate::sizes::TextSize::set(theme.text_size);
         crate::sizes::ControlSize::set(theme.control_size);
         self.theme = theme;
@@ -1507,8 +1509,9 @@ impl Ui {
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
         let amber;
         let use_amber = self.sample_amber_page.as_deref() == Some(page.name.as_str());
-        self.fonts.set_sample_bitmap(use_amber);
-        let theme = if use_amber {
+        self.fonts
+            .set_sample_bitmap(use_amber || self.theme.is_sample_amber());
+        let theme = if use_amber && !self.theme.is_sample_amber() {
             amber = self.theme.sample_amber();
             &amber
         } else {
@@ -1647,7 +1650,7 @@ impl Ui {
         *full = false;
         self.drawn = drawn;
         self.hold_drawn = self.hold_fill;
-        self.fonts.set_sample_bitmap(false);
+        self.fonts.set_sample_bitmap(self.theme.is_sample_amber());
         damage
     }
 }

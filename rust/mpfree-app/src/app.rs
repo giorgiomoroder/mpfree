@@ -868,6 +868,8 @@ pub struct Settings {
     /// a pad with a sound rests in and what an empty one shows. Kept in
     /// Prefs.
     pub pad_brightness: u8,
+    /// Desaturation of the launcher’s default amber theme, in percent.
+    pub amber_desaturate: u8,
     pub held_pad: crate::pad_look::HeldPad,
     pub pads_show: crate::pad_look::PadsShow,
     pub empty_pads: crate::pad_look::EmptyPads,
@@ -998,6 +1000,7 @@ impl Default for Settings {
             export_bits: mpfree_fx::Bits::I24,
             export_rate: EXPORT_RATES[0],
             pad_brightness: crate::pad_look::BRIGHTNESS_MAX,
+            amber_desaturate: 0,
             held_pad: crate::pad_look::HeldPad::Brighter,
             pads_show: crate::pad_look::PadsShow::Kit,
             empty_pads: crate::pad_look::EmptyPads::Dark,
@@ -1124,6 +1127,8 @@ pub enum Item {
     EmptyPads,
     /// Prefs › Screen and lights: how much the hint line says.
     Hints,
+    /// Prefs › Screen and lights: desaturate the launcher’s default theme.
+    AmberDesaturate,
     /// Prefs › Touch and text: Standard, Large or Stage, the five below
     /// set at once ([`crate::access::Preset`]).
     Preset,
@@ -5688,6 +5693,7 @@ impl App {
             Item::PadsShow => ("Pads show", s.pads_show.name().to_string()),
             Item::EmptyPads => ("Empty pads", s.empty_pads.name().to_string()),
             Item::Hints => ("Hints", s.hints.name().to_string()),
+            Item::AmberDesaturate => ("Desaturate", format!("{} %", s.amber_desaturate)),
             Item::Preset => (
                 "Set all five at once",
                 crate::access::Preset::of(s)
@@ -6072,6 +6078,7 @@ impl App {
             | Item::PadsShow
             | Item::EmptyPads
             | Item::Hints
+            | Item::AmberDesaturate
             | Item::Preset
             | Item::TextSize
             | Item::Contrast
@@ -6527,6 +6534,11 @@ impl App {
                 s.empty_pads = cycle(&crate::pad_look::EmptyPads::ALL, s.empty_pads, d)
             }
             Item::Hints => s.hints = cycle(&crate::hints::Hints::ALL, s.hints, d),
+            Item::AmberDesaturate => {
+                s.amber_desaturate = i32::from(s.amber_desaturate)
+                    .saturating_add(d)
+                    .clamp(0, 100) as u8;
+            }
             Item::Preset => {
                 // The wheel steps through the presets; from your own
                 // settings it starts at either end.

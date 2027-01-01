@@ -10801,13 +10801,15 @@ impl Player {
     }
 
     /// A theme by what `Settings::theme` holds: built in, or a theme file.
-    fn theme_named(&self, name: &str) -> Option<Theme> {
-        Theme::builtin(name).or_else(|| {
-            self.theme_files
-                .iter()
-                .find(|(f, _)| f == name)
-                .map(|(_, t)| t.clone())
-        })
+    fn theme_named(&self, name: &str, desaturate: u8) -> Option<Theme> {
+        Theme::builtin(name)
+            .map(|t| self.player_theme(t, desaturate))
+            .or_else(|| {
+                self.theme_files
+                    .iter()
+                    .find(|(f, _)| f == name)
+                    .map(|(_, t)| t.clone())
+            })
     }
 
     /// Tells Prefs' Contrast picture the theme in use as it was made
@@ -10881,8 +10883,12 @@ impl Player {
         // them redraw at them.
         let sized =
             self.settings.text_size != s.text_size || self.settings.control_size != s.control_size;
-        if self.settings.theme != s.theme || self.settings.contrast != s.contrast || sized {
-            if let Some(t) = self.theme_named(&s.theme) {
+        if self.settings.theme != s.theme
+            || self.settings.contrast != s.contrast
+            || self.settings.amber_desaturate != s.amber_desaturate
+            || sized
+        {
+            if let Some(t) = self.theme_named(&s.theme, s.amber_desaturate) {
                 self.show_theme_at(t, s.contrast, s.text_size, s.control_size);
                 // The theme asked for shows now: the status board's "Your
                 // theme couldn't be used" ends, if it was going.
@@ -12110,9 +12116,26 @@ impl Player {
         Some((name, b.unsaved()))
     }
 
+    // Keep USB startup and explicitly selected non-default themes intact.
+    fn player_theme(&self, theme: Theme, desaturate: u8) -> Theme {
+        if self.launcher && theme.name == "Default" {
+            theme.amber_at(desaturate)
+        } else {
+            theme
+        }
+    }
+
+    pub fn set_startup_theme(&mut self, theme: Theme) {
+        self.ui
+            .set_theme(self.player_theme(theme, self.settings.amber_desaturate));
+    }
+
     pub fn enable_launcher(&mut self) {
         self.launcher = true;
+        self.set_startup_theme(self.ui.theme.clone());
         if let Some(loading) = self.ui.get_mut::<Loading>("loading") {
+            loading.hint.clear();
+            loading.subtitle = env!("CARGO_PKG_VERSION").into();
             loading.enable_launcher();
         }
         if let Some(card) = self.power_card() {
@@ -13823,7 +13846,7 @@ impl Player {
             ToUi::LiveTheme(Some(t)) => self.show_theme(*t),
             ToUi::LiveTheme(None) => {
                 let name = self.settings.theme.clone();
-                if let Some(t) = self.theme_named(&name) {
+                if let Some(t) = self.theme_named(&name, self.settings.amber_desaturate) {
                     self.show_theme(t);
                 }
             }
@@ -19862,6 +19885,10 @@ impl Player {
             Touch::Move => {}
         }
         if !self.ready {
+            // Touches on launcher startup and failure screens are inert.
+            if self.launcher {
+                return None;
+            }
             let on_loading = self.ui.page() == "Loading";
             let ev = self.ui.touch(finger, phase, x, y);
             if phase == Touch::Down {
@@ -40566,6 +40593,31 @@ mod tests {
     }
 
     #[test]
+    fn launcher_default_is_amber_across_pages_and_respects_theme_changes() {
+        let mut p = sample_sampler(Fonts::embedded());
+        assert!(!p.ui.theme.is_sample_amber());
+        p.enable_launcher();
+        assert!(p.ui.theme.is_sample_amber());
+        p.set_startup_theme(Theme::dark());
+        p.apply(ToUi::Show(View::Play));
+        assert!(p.ui.theme.is_sample_amber());
+        let mut settings = p.settings.clone();
+        let gold = p.ui.theme.text;
+        settings.amber_desaturate = 100;
+        p.apply(ToUi::Settings(settings.clone()));
+        assert_ne!(p.ui.theme.text, gold);
+        assert!(p.ui.theme.is_sample_amber());
+        let ivory = p.ui.theme.text;
+        settings.theme = "light".into();
+        p.apply(ToUi::Settings(settings.clone()));
+        assert_eq!(p.ui.theme.name, "Light");
+        settings.theme = "default".into();
+        p.apply(ToUi::Settings(settings));
+        assert!(p.ui.theme.is_sample_amber());
+        assert_eq!(p.ui.theme.text, ivory);
+    }
+
+    #[test]
     fn launcher_shift_stop_keeps_the_exit_card_visible_on_play_and_steps() {
         use crate::app::{App, Effect};
         use crate::power::{Action, PowerCard, Step, CARD, PAGE};
@@ -42543,6 +42595,27 @@ mod tests {
         match app.menu_view() {
             crate::app::Effect::Menu(m) => m.rows.len(),
             _ => 0,
+        }
+    }
+
+    #[test]
+    fn launcher_loading_ignores_touches_even_on_failure() {
+        let mut p = Player::new(Fonts::embedded(), SCREEN, false, None);
+        p.enable_launcher();
+        let loading = p.ui.get::<Loading>("loading").unwrap();
+        assert!(loading.hint.is_empty());
+        assert_eq!(loading.subtitle, env!("CARGO_PKG_VERSION"));
+        for failed in [false, true] {
+            if failed {
+                p.apply(ToUi::Failed {
+                    message: "Audio failed".into(),
+                    detail: "No device".into(),
+                });
+            }
+            for phase in [Touch::Down, Touch::Move, Touch::Up] {
+                assert_eq!(p.touch(1, phase, 600, 300), None);
+                assert_eq!(p.page(), "Loading");
+            }
         }
     }
 

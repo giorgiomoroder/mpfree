@@ -1780,6 +1780,8 @@ impl Widget for ButtonRow {
             };
             let size = if self.roomier {
                 panel::fit(cx, FontId::Bold, 19.0, t.size_body - 1.0, label, b.w - 10)
+            } else if t.is_sample_amber() {
+                panel::fit(cx, FontId::Bold, t.size_body - 1.0, 14.0, label, b.w - 6)
             } else {
                 t.size_body - 1.0
             };
@@ -1867,11 +1869,13 @@ impl Widget for SectionChips {
                 let bar = Rect::new(b.x + 10, b.bottom() - 4, (b.w - 20).max(0), 3);
                 cx.canvas.fill_rect(bar, t.accent);
             }
-            let inner = b.inset_xy(14, 6);
+            let inner = b.inset_xy(if t.is_sample_amber() { 6 } else { 14 }, 6);
             let (top, bottom) = inner.take_top(inner.h / 2 + 2);
             // A name a little too long for its chip ("Instrument" on the
             // Pads tab's type switch) is drawn smaller before it is cut.
-            let name_px = if cx.measure(FontId::Bold, t.size_body, &chip.name) > top.w {
+            let name_px = if t.is_sample_amber() {
+                panel::fit(cx, FontId::Bold, t.size_body, 14.0, &chip.name, top.w)
+            } else if cx.measure(FontId::Bold, t.size_body, &chip.name) > top.w {
                 t.size_body - 3.0
             } else {
                 t.size_body
@@ -1886,19 +1890,17 @@ impl Widget for SectionChips {
             );
             // A line a little too long for its chip (eight on Play) is
             // drawn smaller before it is cut.
-            let px = if cx.measure(FontId::Sans, t.size_small, &chip.sub) > bottom.w {
+            let sub = match (t.is_sample_amber(), chip.sub.as_str()) {
+                (true, "a synth voice") => "a synth",
+                (true, "to your gear") => "to gear",
+                (_, sub) => sub,
+            };
+            let px = if cx.measure(FontId::Sans, t.size_small, sub) > bottom.w {
                 t.size_small - 2.0
             } else {
                 t.size_small
             };
-            cx.text(
-                FontId::Sans,
-                px,
-                bottom,
-                Align::Left,
-                t.text_faint,
-                &chip.sub,
-            );
+            cx.text(FontId::Sans, px, bottom, Align::Left, t.text_faint, sub);
         }
     }
 

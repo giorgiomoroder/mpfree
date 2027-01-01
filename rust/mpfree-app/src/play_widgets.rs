@@ -4977,6 +4977,11 @@ impl YourTiming {
         );
         // The strip has no lanes, so the offsets' magnifying is moot.
         let caption = self.right.split(" · offsets").next().unwrap_or("");
+        let caption = if t.is_sample_amber() {
+            caption.strip_prefix("last ").unwrap_or(caption)
+        } else {
+            caption
+        };
         cx.text(
             FontId::Sans,
             SIZE_FLOOR,

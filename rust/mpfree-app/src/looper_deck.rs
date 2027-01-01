@@ -720,7 +720,11 @@ impl LoopDeck {
             } else {
                 t.text_dim
             },
-            "Pads as loop keys",
+            if t.is_sample_amber() {
+                "Pad loop keys"
+            } else {
+                "Pads as loop keys"
+            },
         );
         // Records from: what every loop records, on one line when it fits
         // ("Records from Line in"), else its caption over it; its meter lit

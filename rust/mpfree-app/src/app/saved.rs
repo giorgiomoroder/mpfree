@@ -134,6 +134,7 @@ impl App {
         );
         out.set_i64("export-rate", i64::from(s.export_rate));
         out.set_i64("pad-brightness", i64::from(s.pad_brightness));
+        out.set_i64("amber-desaturate", i64::from(s.amber_desaturate));
         out.set_str("held-pad", s.held_pad.key());
         out.set_str("pads-show", s.pads_show.key());
         out.set_str("empty-pads", s.empty_pads.key());
@@ -384,6 +385,11 @@ impl App {
                             .find(|&r| i64::from(r) == n)
                     })
                     .map(|r| s.export_rate = r)
+                    .is_some(),
+                "amber-desaturate" => app
+                    .get_i64(k)
+                    .filter(|n| (0..=100).contains(n))
+                    .map(|n| s.amber_desaturate = n as u8)
                     .is_some(),
                 "pad-brightness" => {
                     use crate::pad_look::{BRIGHTNESS_MAX, BRIGHTNESS_MIN};
@@ -747,6 +753,30 @@ mod tests {
         assert!(b.settings.sends_midi, "MIDI and CV out stay on");
         assert!(b.settings.quick_advance, "Quick advance is kept");
         assert!(b.take_saves().is_empty());
+    }
+
+    #[test]
+    fn amber_desaturate_round_trips_and_invalid_values_leave_the_default() {
+        for value in [0, 37, 100] {
+            let mut a = App::new(44_100, false);
+            a.settings.amber_desaturate = value;
+            let mut b = App::new(44_100, false);
+            b.restore(
+                &Settings::parse(&a.app_settings().to_text()),
+                &Settings::default(),
+            );
+            assert_eq!(b.settings.amber_desaturate, value);
+        }
+        for text in [
+            "",
+            "amber-desaturate = -1",
+            "amber-desaturate = 101",
+            "amber-desaturate = bad",
+        ] {
+            let mut a = App::new(44_100, false);
+            a.restore(&Settings::parse(text), &Settings::default());
+            assert_eq!(a.settings.amber_desaturate, 0);
+        }
     }
 
     /// Screen and lights' settings are kept, and a value out of range or
