@@ -653,50 +653,67 @@ fn tap_toolbar(s: &mut Sample, widget: &str) {
 }
 
 #[test]
-fn the_settings_are_a_panel_of_controls_under_a_full_width_wave() {
+fn trim_shows_a_single_rail_and_all_region_controls_in_options() {
     let mut s = sample();
     let wave = s.ui.rect_of(wave_tab::WAVE).unwrap();
-    let band = s.ui.rect_of(wave_tab::REGION).unwrap();
-    let q = s.ui.rect_of(wave_tab::QLINKS[0]).unwrap();
-    assert!(wave.w >= 1100, "{wave:?}");
-    assert!(wave.right() < q.x);
-    assert_eq!(wave.h, 210);
-    assert_eq!((band.x, band.h), (wave.x, 300));
-    assert!(band.y > wave.bottom());
-    let sound = s.ui.rect_of(sound_panel::SOUND).unwrap();
-    assert_eq!(
-        (sound.y, sound.h, sound.w),
-        (band.y, band.h, sound_panel::ROOMIER_WIDTH)
-    );
-    assert!(sound.x > band.right());
-    assert_eq!(sound.right(), wave.right());
-    // Mode stays put. The second section shares its space with Options.
-    let mut seen = Vec::new();
-    for (second, expected) in [
-        ("Gain and fades", vec![0, 1, 2, 3, 4, 5, 6]),
-        ("Options", vec![0, 1, 2, 7, 8, 9]),
-    ] {
-        if second == "Options" {
-            tap_toolbar(&mut s, wave_tab::OPTIONS);
+    let main = s.ui.rect_of(mpfree_sampler_ui::classic::CLASSIC).unwrap();
+    assert_eq!(main.h, 160);
+    assert!(main.bottom() < s.ui.rect_of(wave_tab::BAR).unwrap().y);
+    assert_eq!(wave.h, 258);
+    let rail = s.ui.rect_of(sound_panel::SOUND).unwrap();
+    assert_eq!(rail.w, sound_panel::ROOMIER_WIDTH);
+    assert!(wave.right() < rail.x);
+    assert_eq!(rail.right(), main.right());
+    let list = s.ui.get::<SettingList>(sound_panel::SOUND).unwrap();
+    let mut last = rail.y;
+    for (i, id) in wave_tab::QLINKS.iter().enumerate() {
+        assert!(s.ui.rect_of(id).is_none());
+        let card = list.control_rect(rail, i + 1).unwrap();
+        assert!(card.y >= last && card.h >= 96);
+        assert_eq!(card.intersect(rail), card);
+        last = card.bottom();
+    }
+    for (widget, id) in [(wave_tab::BANKS, "bank"), (wave_tab::FOOTER, "key")] {
+        let targets: Vec<_> =
+            s.ui.targets()
+                .into_iter()
+                .filter(|t| t.widget == widget)
+                .map(|t| t.target)
+                .collect();
+        assert_eq!(targets.len(), 6);
+        for (i, target) in targets.iter().enumerate() {
+            assert_eq!(target.id, id);
+            assert_eq!(target.index, i);
+            assert!(target.rect.h >= 60 && target.rect.w >= 140 && target.rect.y > wave.bottom());
         }
+    }
+    assert!(s.ui.rect_of(wave_tab::REGION).is_none());
+    tap_toolbar(&mut s, wave_tab::OPTIONS);
+    let band = s.ui.rect_of(wave_tab::REGION).unwrap();
+    assert_eq!(band.w, wave.w);
+    assert!(s.ui.rect_of(wave_tab::WAVE).is_none());
+    {
         let list = s.ui.get::<SettingList>(wave_tab::REGION).unwrap();
         let panel = list.panel.as_ref().unwrap();
         let titles: Vec<_> = panel.sections.iter().map(|s| s.title.as_str()).collect();
-        assert_eq!(titles, ["Mode", second]);
+        assert_eq!(titles, ["Mode", "Gain and fades", "Options"]);
         let placed: Vec<_> = panel
             .place(band, &list.controls)
             .iter()
             .map(|p| p.row)
             .collect();
-        assert_eq!(placed, expected, "wheel order");
-        seen.extend(placed);
+        assert_eq!(
+            placed,
+            (0..Row::ALL.len()).collect::<Vec<_>>(),
+            "wheel order"
+        );
         let targets: Vec<_> =
             s.ui.targets()
                 .into_iter()
                 .filter(|t| t.widget == wave_tab::REGION)
                 .map(|t| t.target)
                 .collect();
-        assert!(targets.len() >= 12, "{second} targets: {}", targets.len());
+        assert!(targets.len() >= 16, "region targets: {}", targets.len());
         for (i, a) in targets.iter().enumerate() {
             assert_eq!(band.intersect(a.rect), a.rect, "{} sticks out", a.label);
             for b in &targets[i + 1..] {
@@ -709,9 +726,6 @@ fn the_settings_are_a_panel_of_controls_under_a_full_width_wave() {
             }
         }
     }
-    seen.sort_unstable();
-    seen.dedup();
-    assert_eq!(seen, (0..Row::ALL.len()).collect::<Vec<_>>());
     // What can't be used now is faint: Loop mode keeps its loop.
     assert!(!control(&s, "choice", "Loop: Off").enabled);
     assert!(control(&s, "choice", "Loop: Ping-pong").enabled);
@@ -723,6 +737,7 @@ fn the_settings_are_a_panel_of_controls_under_a_full_width_wave() {
 #[test]
 fn the_panel_answers_a_finger_as_its_controls_look() {
     let mut s = sample();
+    tap_toolbar(&mut s, wave_tab::OPTIONS);
     // A choice's button picks its option straight away: from a one-shot
     // without a loop to Granular, without passing Loop mode (which would
     // make a loop).
@@ -763,7 +778,6 @@ fn the_panel_answers_a_finger_as_its_controls_look() {
         tap(&mut s, "button", wave_tab::NORMALIZE_BUTTON),
         [WaveAction::Normalize { pad: PAD, layer: 0 }]
     );
-    tap_toolbar(&mut s, wave_tab::OPTIONS);
     tap_apply(&mut s, "switch", "Reverse");
     assert!(region(&s).reverse);
     // Selectors step round; Snap changes nothing in the project.
@@ -781,6 +795,7 @@ fn the_panel_answers_a_finger_as_its_controls_look() {
 #[test]
 fn a_finger_resting_on_a_panel_control_puts_it_under_the_wheel() {
     let mut s = sample();
+    tap_toolbar(&mut s, wave_tab::OPTIONS);
     // On Gain's knob: each detent a step of Gain, and the finger may move
     // on the knob and keep the wheel.
     let gain = region(&s).gain_db;
@@ -865,9 +880,13 @@ fn a_sliced_region_shows_its_slice_lines_faint_with_no_tab() {
 
 /// The Sound section's control `id` labelled `label`.
 fn sound_control(s: &Sample, id: &str, label: &str) -> mpfree_ui::Target {
+    let (widget, id, label) = match (id, label.strip_prefix("Sound: ")) {
+        ("choice", Some(name)) => (wave_tab::BANKS, "bank", name),
+        _ => (sound_panel::SOUND, id, label),
+    };
     s.ui.targets()
         .into_iter()
-        .find(|t| t.widget == sound_panel::SOUND && t.target.id == id && t.target.label == label)
+        .find(|t| t.widget == widget && t.target.id == id && t.target.label == label)
         .unwrap_or_else(|| panic!("no Sound {id} \"{label}\""))
         .target
 }
@@ -901,13 +920,32 @@ fn sound_names(s: &Sample) -> Vec<String> {
     list.rows.iter().map(|r| r.name.clone()).collect()
 }
 
+#[test]
+fn trim_bank_taps_and_the_button_follow_the_same_order_without_editing_the_pad() {
+    let mut s = sample();
+    let revision = s.project.revision();
+    let names = ["Trim", "Pitch", "Amp", "Filter"];
+    let jobs = ["Start", "Tune", "Attack", "Type"];
+    for bank in [1, 3, 2, 0] {
+        assert!(sound_tap(&mut s, "choice", &format!("Sound: {}", names[bank])).is_empty());
+        assert_eq!(s.tab.trim_bank(), Some(bank));
+        let top = s.ui.get::<KnobCard>(wave_tab::QLINKS[0]).unwrap();
+        assert_eq!(top.job(), jobs[bank]);
+        let next = (bank + 1) % names.len();
+        assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, false), Some(next));
+        assert_eq!(s.tab.trim_page(), Some(next));
+        assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, true), Some(bank));
+    }
+    assert_eq!(s.project.revision(), revision);
+}
+
 /// The one Sample page (Jay, 18 Nov): the Sound section beside the
 /// panel shows the Play page's own controls, four a part, and its part
 /// buttons only change what it shows.
 #[test]
 fn the_sound_section_shows_four_of_the_play_pages_controls_a_part() {
     let mut s = sample();
-    assert_eq!(s.tab.sound().part(), Part::Amp);
+    assert_eq!(s.tab.trim_page(), Some(0));
     let rev = s.project.revision();
     for part in Part::ALL {
         let label = format!("Sound: {}", part.label());
@@ -933,7 +971,7 @@ fn the_sound_section_shows_four_of_the_play_pages_controls_a_part() {
                 .filter(|t| t.widget == sound_panel::SOUND)
                 .map(|t| t.target)
                 .collect();
-        assert!(targets.len() >= 8, "{part:?}: {}", targets.len());
+        assert!(targets.len() >= 4, "{part:?}: {}", targets.len());
         for (i, a) in targets.iter().enumerate() {
             assert_eq!(band.intersect(a.rect), a.rect, "{} sticks out", a.label);
             for b in &targets[i + 1..] {
@@ -967,6 +1005,8 @@ fn the_sound_section_turns_the_pad_as_the_play_page_does() {
     let mut s = sample();
     let pad = |s: &Sample| s.project.pad(PAD).unwrap().clone();
     // Amp: Attack dragged up, one undo step.
+    assert!(sound_tap(&mut s, "choice", "Sound: Amp").is_empty());
+    assert_eq!(s.tab.trim_bank(), Some(2));
     let attack = pad(&s).amp.attack_ms;
     let (x, y) = sound_control(&s, "knob", "Attack").centre();
     let px = mpfree_sampler_ui::panel::step_px(14);
@@ -1026,7 +1066,7 @@ fn the_sound_section_turns_the_pad_as_the_play_page_does() {
         widget: sound_panel::SOUND.into(),
         kind: EventKind::Step {
             index: 0,
-            delta: -3,
+            delta: -2,
         },
     };
     let st = s.state.clone();
@@ -1035,7 +1075,7 @@ fn the_sound_section_turns_the_pad_as_the_play_page_does() {
         None,
         "a part opened is no edit"
     );
-    assert_eq!(s.tab.sound().part(), Part::Amp, "three before Movement");
+    assert_eq!(s.tab.sound().part(), Part::Amp, "two before Movement");
     let Some(WaveAction::Region { gesture: g2, .. }) = step(&mut s, Row::Gain, 1) else {
         panic!()
     };
@@ -1234,20 +1274,21 @@ fn the_recorder_row_records_and_the_panel_is_input_while_rec_is_on() {
 }
 
 #[test]
-fn the_tools_strip_sits_over_the_wave_and_picks_a_tool() {
+fn tools_in_options_pick_a_tool() {
     use mpfree_sampler_ui::recorder::RecorderView;
     use mpfree_sampler_ui::wave_tab::Tool;
     use mpfree_sampler_ui::widgets::ToolStrip;
     let mut s = sample();
+    tap_toolbar(&mut s, wave_tab::OPTIONS);
     let st = s.state.clone();
     // Trim, Slice, Warp and Grain, at the left of the overview's row,
-    // above the wave. Trim (the page) is in use.
+    // above the region controls. Trim (the page) is in use.
     let strip = s.ui.rect_of(wave_tab::TOOLS).unwrap();
     let over = s.ui.rect_of(wave_tab::OVERVIEW).unwrap();
-    let wave = s.ui.rect_of(wave_tab::WAVE).unwrap();
+    let band = s.ui.rect_of(wave_tab::REGION).unwrap();
     assert_eq!((strip.y, strip.h), (over.y, over.h));
-    assert!(strip.right() <= over.x && strip.bottom() <= wave.y);
-    assert_eq!(strip.x, wave.x);
+    assert!(strip.right() <= over.x && strip.bottom() <= band.y);
+    assert_eq!(strip.x, band.x);
     let w = s.ui.get::<ToolStrip>(wave_tab::TOOLS).unwrap();
     assert_eq!(w.tools, ["Trim", "Slice", "Warp", "Grain"]);
     assert_eq!((w.active, w.enabled), (0, true));
@@ -1255,6 +1296,10 @@ fn the_tools_strip_sits_over_the_wave_and_picks_a_tool() {
     // Trim is in use: a tap on it changes nothing; a tap on another picks
     // it.
     let tap = |s: &mut Sample, i: usize| {
+        if s.ui.rect_of(wave_tab::TOOLS).is_none() {
+            tap_toolbar(s, wave_tab::OPTIONS);
+        }
+        let strip = s.ui.rect_of(wave_tab::TOOLS).unwrap();
         let st = s.state.clone();
         let w = s.ui.get::<ToolStrip>(wave_tab::TOOLS).unwrap();
         let r = w.tool_rect(strip, i);
@@ -1350,6 +1395,7 @@ fn the_tools_strip_sits_over_the_wave_and_picks_a_tool() {
     assert_eq!(card(&s, 1), "Q-Link 2 · Slice");
     assert_eq!(tap(&mut s, 0), None);
     assert_eq!(labels(&s), trim);
+    tap_toolbar(&mut s, wave_tab::OPTIONS);
     // Each tool is a target the device checks can find by its name.
     let names: Vec<String> =
         s.ui.targets()
@@ -1368,11 +1414,7 @@ fn the_tools_strip_sits_over_the_wave_and_picks_a_tool() {
     let w = s.ui.get::<ToolStrip>(wave_tab::TOOLS).unwrap();
     assert!(!w.enabled);
     assert_eq!(w.why_faint(2), Some(wave_tab::TOOLS_WAIT));
-    let r = w.tool_rect(strip, 2);
-    let ev = s.ui.touch(9, Touch::Down, r.x + 5, r.y + 5).unwrap();
-    assert_eq!(ev.kind, EventKind::Select(2));
-    assert_eq!(s.tab.action(&mut s.ui, &ev, &st), None);
-    s.ui.touch(9, Touch::Up, 0, 0);
+    assert!(s.ui.rect_of(wave_tab::TOOLS).is_none());
     s.tab.set_recorder(&mut s.ui, RecorderView::default(), &st);
     assert!(s.ui.get::<ToolStrip>(wave_tab::TOOLS).unwrap().enabled);
 }

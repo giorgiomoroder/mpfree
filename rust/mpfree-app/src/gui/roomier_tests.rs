@@ -5,8 +5,8 @@ use mpfree_sampler_ui::{
     recorder::{Recorder, KEEP, RECORDER},
     sample::{feed_input, PAD},
     send,
-    sound_panel::{Part, SOUND},
-    wave_tab::{Row, Tool, OPTIONS, OVERVIEW, RECORD_BUTTON, REGION, TOOLS, WAVE},
+    sound_panel::SOUND,
+    wave_tab::{Row, Tool, BANKS, OPTIONS, OVERVIEW, QLINKS, RECORD_BUTTON, REGION, TOOLS, WAVE},
     widgets::SettingList,
 };
 use mpfree_ui::wave::Waveform;
@@ -96,14 +96,31 @@ fn trim_sound_tabs_and_tune_work_by_touch_and_wheel_after_a_pad_hit() {
     app.open_tab(View::Sample);
     let cents = |p: &Player| p.sample.project(0).unwrap().pad(PAD).unwrap().tune_cents;
     let before = cents(&p);
-    for (k, part) in Part::ALL.into_iter().enumerate() {
+    let wave = p.ui.rect_of(WAVE).unwrap();
+    let rail = p.ui.rect_of(SOUND).unwrap();
+    assert!(rail.x >= wave.right());
+    assert!(QLINKS.iter().all(|id| p.ui.rect_of(id).is_none()));
+    for (k, name) in ["Trim", "Pitch", "Amp", "Filter", "Movement", "Grain"]
+        .into_iter()
+        .enumerate()
+    {
         if k != 0 {
-            tap(&mut p, SOUND, "choice", k);
+            tap(&mut p, BANKS, "bank", k);
         }
-        assert_eq!(rows(&p, SOUND).rows[0].value, part.label());
-        picture(&mut p, &part.label().to_lowercase());
+        assert_eq!(rows(&p, SOUND).rows[0].value, name);
+        assert_eq!(p.qlink_indicator(), (k < 4).then_some(k as u8));
+        // Each bank keeps the four touch controls beside the physical
+        // knobs in hardware order, with no duplicate strip under the wave.
+        let mut lower = rail.y;
+        for index in 1..=4 {
+            let r = rows(&p, SOUND).control_rect(rail, index).unwrap();
+            assert_eq!(rail.intersect(r), r, "{name} row {index} outside rail");
+            assert!(!r.is_empty() && r.y >= lower, "{name} row {index}: {r:?}");
+            lower = r.bottom();
+        }
+        picture(&mut p, &name.to_lowercase());
     }
-    tap(&mut p, SOUND, "choice", 2);
+    tap(&mut p, BANKS, "bank", 1);
     let (x, y) = target(&p, SOUND, "knob", 1).centre();
     p.touch(1, Touch::Down, x, y);
     picture(&mut p, "tune-held");
@@ -141,34 +158,34 @@ fn trim_options_and_back_keep_the_wheel_on_visible_rows() {
     let mut app = sample_app();
     app.open_tab(View::Sample);
     let reverse = p.sample.state().unwrap().region.reverse;
-    for (step, options) in [false, true, false].into_iter().enumerate() {
-        if step != 0 {
-            tap(&mut p, OPTIONS, "button", 0);
-        }
-        let last = if options {
-            Row::Channels
-        } else {
-            Row::Normalize
-        };
-        let hidden = if options { Row::Gain } else { Row::Reverse };
-        let list = rows(&p, REGION);
-        let r = p.ui.rect_of(REGION).unwrap();
-        assert!(list.control_rect(r, hidden.index()).is_none());
-        apply_effects(&mut p, app.wheel(100));
-        apply_effects(&mut p, app.wheel(-5));
-        let list = rows(&p, REGION);
-        assert!(list.outlined);
-        assert_eq!(list.selected, last.index());
-        assert!(list.control_rect(r, list.selected).is_some());
-        apply_effects(&mut p, app.wheel(1));
-        let sound = rows(&p, SOUND);
-        assert!(sound.outlined && sound.selected == 0);
-        if options {
-            picture(&mut p, "options");
-            tap(&mut p, REGION, "switch", Row::Reverse.index());
-            assert_ne!(p.sample.state().unwrap().region.reverse, reverse);
-        }
+    let wave = p.ui.rect_of(WAVE).unwrap();
+    assert!(p.ui.rect_of(REGION).is_none());
+    tap(&mut p, OPTIONS, "button", 0);
+    assert!(p.ui.rect_of(WAVE).is_none());
+    let r = p.ui.rect_of(REGION).unwrap();
+    for control in [Row::Gain, Row::Normalize, Row::Reverse, Row::Channels] {
+        assert!(rows(&p, REGION).control_rect(r, control.index()).is_some());
     }
+    apply_effects(&mut p, app.wheel(100));
+    apply_effects(&mut p, app.wheel(-5));
+    let list = rows(&p, REGION);
+    assert!(list.outlined);
+    assert_eq!(list.selected, Row::Channels.index());
+    assert!(list.control_rect(r, list.selected).is_some());
+    apply_effects(&mut p, app.wheel(1));
+    let sound = rows(&p, SOUND);
+    assert!(sound.outlined && sound.selected == 0);
+    picture(&mut p, "options");
+    tap(&mut p, REGION, "switch", Row::Reverse.index());
+    tap(&mut p, OPTIONS, "button", 0);
+    assert_eq!(p.ui.rect_of(WAVE), Some(wave));
+    assert!(p.ui.rect_of(REGION).is_none());
+    // Turn from the last visible field, so this reaches Sound's first
+    // row without crossing the boundary into Main.
+    apply_effects(&mut p, app.wheel(100));
+    apply_effects(&mut p, app.wheel(-100));
+    assert!(rows(&p, SOUND).outlined);
+    assert_eq!(rows(&p, SOUND).selected, 0);
     assert_ne!(p.sample.state().unwrap().region.reverse, reverse);
 }
 
@@ -177,6 +194,8 @@ fn picking_another_tool_releases_a_wheel_edit_on_the_previous_tool() {
     let mut p = sample_sampler(Fonts::embedded());
     let mut app = sample_app();
     app.open_tab(View::Sample);
+    tap(&mut p, OPTIONS, "button", 0);
+    apply_effects(&mut p, app.wheel(-100));
     apply_effects(&mut p, app.wheel(Row::Gain.index() as i32));
     apply_effects(&mut p, app.wheel_push());
     assert_eq!(rows(&p, REGION).selected, Row::Gain.index());
@@ -197,9 +216,10 @@ fn picking_another_tool_releases_a_wheel_edit_on_the_previous_tool() {
 }
 
 #[test]
-fn opening_options_while_holding_gain_releases_the_wheel_and_readout() {
+fn closing_options_while_holding_gain_releases_the_wheel_and_readout() {
     use mpfree_sampler_ui::{wave_tab::BAR, widgets::PadBar};
     let mut p = sample_sampler(Fonts::embedded());
+    tap(&mut p, OPTIONS, "button", 0);
     let (x, y) = target(&p, REGION, "knob", Row::Gain.index()).centre();
     p.touch(2, Touch::Down, x, y);
     assert_eq!(p.ui.held_finger(), Some(2));
@@ -219,7 +239,7 @@ fn opening_options_while_holding_gain_releases_the_wheel_and_readout() {
 fn trim_recorder_expands_and_keeps_stop_in_reach_while_recording() {
     let mut p = sample_sampler(Fonts::embedded());
     let wave = p.ui.rect_of(WAVE).unwrap();
-    assert!(p.ui.rect_of(OVERVIEW).is_some());
+    assert!(p.ui.rect_of(OVERVIEW).is_none());
     assert!(p.ui.rect_of(RECORDER).is_none());
     tap(&mut p, RECORD_BUTTON, "button", 0);
     assert!(p.ui.rect_of(KEEP).is_some());
@@ -253,6 +273,8 @@ fn trim_recorder_expands_and_keeps_stop_in_reach_while_recording() {
     tests::rec_desk(&mut p, &mut arm, &now);
     assert!(p.ui.get::<Recorder>(RECORDER).unwrap().view.recording);
     assert_eq!(p.ui.get::<Waveform>(WAVE).unwrap().channel_lanes(), 1);
+    assert!(p.ui.rect_of(SOUND).is_none());
+    assert!(QLINKS.iter().all(|id| p.ui.rect_of(id).is_some()));
     assert!(!target(&p, OPTIONS, "button", 0).enabled);
     assert!(!target(&p, RECORD_BUTTON, "button", 0).enabled);
     assert_eq!(target(&p, RECORDER, "rec", 0).label, "Stop");
@@ -263,6 +285,7 @@ fn trim_recorder_expands_and_keeps_stop_in_reach_while_recording() {
     p.tick(0.033);
     tests::rec_desk(&mut p, &mut arm, &now);
     assert!(!p.ui.get::<Recorder>(RECORDER).unwrap().view.recording);
+    assert!(p.ui.rect_of(SOUND).is_some());
     let take = p.sample.project(0).unwrap().take(0).unwrap();
     let region = &take.layers[0].region;
     assert_eq!(region.channels, ChannelPick::Stereo);
@@ -278,6 +301,7 @@ fn trim_recorder_expands_and_keeps_stop_in_reach_while_recording() {
 #[test]
 fn the_wave_tools_and_pad_destinations_are_reachable_after_returning() {
     let mut p = sample_sampler(Fonts::embedded());
+    tap(&mut p, OPTIONS, "button", 0);
     for tool in [Tool::Slice, Tool::Warp, Tool::Grain, Tool::Trim] {
         tap(&mut p, TOOLS, "tool", tool.index());
         assert_eq!(p.sample.tool(), tool);
@@ -286,6 +310,7 @@ fn the_wave_tools_and_pad_destinations_are_reachable_after_returning() {
     p.apply(ToUi::Show(View::Play));
     p.apply(ToUi::Show(View::Sample));
     assert_eq!(p.page(), sample_page::PAGE);
+    tap(&mut p, OPTIONS, "button", 0);
     for k in [send::SEND_TO_PAD, send::CHOP_TO_PADS, send::TO_KEYS] {
         assert!(target(&p, send::SEND, "button", k).enabled);
     }

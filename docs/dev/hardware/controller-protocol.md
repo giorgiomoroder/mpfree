@@ -37,6 +37,25 @@
 
 TheKikGen's MPCLiveXplore-libs lists the same device ID (0x46), the same pad note numbers, the same button numbers for SHIFT/FULL LEVEL/PLAY/STOP and the same pad RGB SysEx. Every value in the tables above was measured on this unit; no code or tables were copied (their source headers say CC BY-NC 4.0).
 
+### Q-Link bank lights on the original MPC One
+
+On MPC 3.11.0 the [Q-Link check](../../../tools/mpc-one/qlink-check-launcher/)
+recorded four presses and releases in Akai Main. On the Private port,
+the button uses note 0. The four bank indicators use channel 1 CCs
+90 through 93 (decimal), distinct from the button light on CC 0.
+Each release was followed within 3.1 ms by two CCs. The numbers below
+are in order of selection, starting with the bank lit at startup.
+
+| Bank change | First message (hex) | Second message (hex) |
+|---|---|---|
+| 1 → 2 | B0 5A 00 | B0 5B 03 |
+| 2 → 3 | B0 5B 00 | B0 5C 03 |
+| 3 → 4 | B0 5C 00 | B0 5D 03 |
+| 4 → 1 | B0 5A 03 | B0 5D 00 |
+
+Only use 0 (off) and 3 (on) for these indicators. The separate CC 53
+blink continued between presses and belongs to Tap Tempo.
+
 ## Still unknown
 
 - LED color/brightness meaning of values 0–4 (capture each button once). Every button's number is known since the creator's fifth stick (2026-11-16, above), so they all ship built in, as the owner asked: "ALL of the buttons should always be mapped by default".

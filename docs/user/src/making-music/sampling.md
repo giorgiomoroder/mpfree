@@ -8,7 +8,18 @@ checked: 2026-11-18 ec8cb82
 
 **Sampling** means taking a recording (a drum break, a chord from a record, your own voice) and playing it from the pads. This chapter covers the **Sample** tab: recording sounds, trimming them, fitting them to the tempo and chopping them into slices. Loading a sound onto a pad from the browser, and setting how each pad plays, is on [the Pads tab](pads.md); [Shaping how a pad plays](shaping-a-pad.md) covers a pad's layers, envelope, filter and grains.
 
-The **Sample** tab works on one pad at a time. **Hit a pad** to pick it; its name and sound are at the top left of the page. Start on **Trim** to see the waveform, playback mode, gain, fades and **Sound**. Tap **Options** for Reverse, Snap and Channels, or **Recorder** for recording and recall. Beside the pad's name, **Send to pad** and **Chop to pads** (see [below](#send-to-pad-and-chop-to-pads)). The pad's layers, keygroups, scenes and each slice's own settings are on the Pads tab's **Edit pad** (see [Shaping how a pad plays](shaping-a-pad.md)). The four **Q-Link** cards are down the right-hand side, as on every other page: each says what its knob turns here, and you can drag a card up or down to turn it from the screen.
+The **Sample** tab works on one pad at a time. **Hit a pad** to pick it. On **Trim**, the pad's name and sound appear above the waveform. The four fields on the right line up with the physical Q-Link knobs. Tap a bank below the waveform to change what they control.
+
+Tap **Options** for the playback settings, tool picker and [Send to pad and Chop to pads](#send-to-pad-and-chop-to-pads). Tap **Recorder** for recording and recall. The pad's layers, keygroups, scenes and each slice's own settings are on the Pads tab's **Edit pad** (see [Shaping how a pad plays](shaping-a-pad.md)).
+
+**Using the Classic panel**
+
+Tap a field above the pad name and turn the wheel to change it. Press the wheel to finish. The bottom keys **‹ Field** and **Field ›** move between fields, **−** and **+** step the value, **Edit** switches between selecting and editing, and **Bank ›** advances the Q-Link bank.
+
+- **Sq** shows the playing scene, or a dash if none is playing. Turning the wheel launches scenes that contain clips, skipping empty scenes.
+- **Tr** selects a track as on the other pages. If you've pinned the recording arm to a track, it stays there. **Pgm** opens **Pads**.
+- **Now** shows bar, beat and tick (96 ticks per quarter note). **BPM** sets tempo. **Tsig** follows the project's time signature.
+- **Bars** sets the transport loop length. When the loop is off, **Clip** shows the length of the selected track's playing clip. Changing **Bars** turns on the transport loop and leaves the clip length alone.
 
 The Sample tab is yours whatever the pads play. While the pads play the synth, the page stays on the kit and pad it showed: record, keep takes, trim, slice, warp, make grains and put the result on pads or in your library as ever. Hitting a pad plays a note of the synth then, so it doesn't change the pad the page shows (pick another one with SHIFT + the data wheel), and a tap on the wave plays the page's pad on its own, not a synth note. **Load to pad** and **Send to pad**, which wait for a pad hit, wait for the pads to play a kit again.
 
@@ -18,11 +29,11 @@ The Sample tab is yours whatever the pads play. While the pads play the synth, t
 
 {{shot: sample-layer-chips | A hit played Big Kit's A5 and Lo-Fi's A5 as a layer; the Lo-Fi chip is picked, so the page edits Lo-Fi's pad and the line beside the name says so.}}
 
-{{shot: sample | The Sample tab with Trim selected. The waveform and loop markers sit above Mode, Gain and fades, and Sound. Options and Recorder are beside the overview.}}
+{{shot: sample | Trim with the Classic panel above the waveform, bank buttons below it and Q1–Q4 beside the physical knobs.}}
 
 ## Play one sample on the keyboard
 
-Pick a pad with a sound and tap **To keys** beside **Chop to pads**. A take still on the page needs **Send to pad** first. The pad's sound now covers the whole keyboard. The 16 pads play notes too. The other sounds in the kit stay in place. **UNDO** brings the original pad and keyboard assignments back together.
+Pick a pad with a sound. From **Trim**, tap **Options → To keys** beside **Chop to pads**. A take still on the page needs **Send to pad** first. The pad's sound now covers the whole keyboard. The 16 pads play notes too. The other sounds in the kit stay in place. **UNDO** brings the original pad and keyboard assignments back together.
 
 The hint shows the root note. MPFree uses the existing root, a note in the name or the pitch it hears. With no clear note it uses middle C (C4). To change it, press **PROG EDIT** and choose **Pitch → Root key**. Shape volume in **Amp**. In **Filter**, choose a filter and set **Env depth** to hear its separate envelope.
 
@@ -30,7 +41,7 @@ One shot and Toggle become Gate so that releasing a key starts the release. Loop
 
 ## Recording a sample
 
-On **Sample → Trim**, tap **Recorder** to show **REC**, **Source**, **Starts** and **Ends**. Opening the row leaves recording stopped. While the row is open, **Keep last** replaces the waveform overview. Tap **Close** to restore the overview. The row stays visible while a take is armed or recording. **Slice**, **Warp** and **Grain** always show the recorder.
+On **Sample → Trim**, tap **Recorder** to show **REC**, **Source**, **Starts** and **Ends**. Opening the row leaves recording stopped. The row above it shows **Keep last** and the send buttons. Tap **Close** to return to the full waveform. The row stays visible while a take is armed or recording. **Slice**, **Warp** and **Grain** always show the recorder.
 
 You can record from the INPUTS on the back of the MPC or from MPFree's own sound (resampling).
 
@@ -142,7 +153,7 @@ The Q-Links turn **Length** (through the bars, then Free's seconds up to two min
 
 ## Send to pad and Chop to pads
 
-The two buttons at the top right of the Sample page (and of the Pads tab's Edit pad):
+From **Trim**, open **Options** or **Recorder** to reach these buttons. They also appear on the Pads tab's **Edit pad**.
 
 - **Send to pad** copies the pad you are editing, its sound and every edit, onto the next pad you hit. The button says **Hit a pad** while it waits; press it again to call it off. One UNDO takes the copy back.
 - **Chop to pads** picks the **Slice** tool on the Sample page, so you can check the cuts first. Press it again (or the Put on section's own **Chop to** button) to put the slices on the pads. On Edit pad it takes you to the Sample page with the Slice tool, and chops nothing yet.
@@ -153,7 +164,7 @@ Both buttons are faint while the pad picked has no sound.
 
 {{shot: sample-name | The text keyboard: the pad's name with the cursor at its end, Pad and Sound at the top right, and Cancel, Space and Enter along the bottom.}}
 
-The pad's name at the top left of every Sample page has a dotted line under it: tap it to type a new one. The keyboard opens with the name as it is, so **Delete** takes off the last letter and **Clear** the whole name. **Shift** gives one capital (or the symbol shown on the key); an empty name starts with one. **#+=** turns the letter keys into symbols (# & + = ( ) [ ] ! ? @ ~ and more) until you press it again (it says **ABC** then). Turn the data wheel, or press **–** / **+**, to move the cursor and fix a letter in the middle.
+The pad's name in the bar above the waveform has a dotted line under it: tap it to type a new one. The keyboard opens with the name as it is, so **Delete** takes off the last letter and **Clear** the whole name. **Shift** gives one capital (or the symbol shown on the key); an empty name starts with one. **#+=** turns the letter keys into symbols (# & + = ( ) [ ] ! ? @ ~ and more) until you press it again (it says **ABC** then). Turn the data wheel, or press **–** / **+**, to move the cursor and fix a letter in the middle.
 
 {{shot: sample-name-symbols | The keyboard with #+= on: the letter keys type symbols, and the key says ABC to turn them back.}}
 
@@ -163,22 +174,34 @@ The pad's name at the top left of every Sample page has a dotted line under it: 
 
 **Trim** draws one waveform for a stereo sample, including while recording. The display shows peaks from both channels, so you can see a hit on either side. Audio and recordings stay stereo unless you change their channel settings. Pick **Slice**, **Warp** or **Grain** to see the left and right waveforms separately.
 
-{{shot: sample-zoomed | The Wave page zoomed in 9.3 times on the loop's start: the overview over the wave outlines the part showing, and Q-Link 3 (Loop start) is lit while it moves the marker.}}
+{{shot: sample-zoomed | Trim zoomed in on the loop's start. Turn Q-Link 3 to move the loop start marker.}}
 
-The **Wave** page shows the sample across the screen. Set where it **starts** and **ends**, and where its **loop** starts and ends, with the four Q-Links, or rest a finger on a marker's tab and turn the data wheel: it moves a screen pixel a turn, or one frame at a time with **SHIFT** (see [Hold and turn](../getting-started/the-screen.md#hold-and-turn)). Hold **SHIFT** and press **+** to zoom in, **SHIFT + –** to zoom out (with every tool); the card beside the strip at the top says how far in you are. Tap the wave to hear it.
+Tap a numbered bank under the waveform, press **Q-LINK** to step forward or **SHIFT + Q-LINK** to step back. A red lamp marks the selected bank on screen. The numbers match the four hardware LEDs. Read the settings from top to bottom beside the knobs.
 
-**The tools.** At the left of the strip over the wave are four tools: **Trim**, **Slice**, **Warp** and **Grain**. The tool you pick decides what a finger on the wave moves, what the section under it holds and what the Q-Links turn. Every tool's marks stay on the wave, but only the tool you pick has tabs along the top: the other tools' marks are grey lines with no tab, and you move them by picking their tool. **Trim** is Start, End, the loop and the fades. **Warp** is the pins that put the sound's hits on the beat, with the Warp section under the wave (see [Warp](#warp-put-the-hits-on-the-beat)). **Grain** is the grain window, where the grains start and how long they are, with the Grain section under the wave (see [Grain](shaping-a-pad.md#grain-stretch-and-smear)). **Slice** is the cuts that make slices, with the Slice and Put on sections under the wave (see [Slice](#slice-cut-across-the-pads)). While a take records the tools are grey: they wait for the take.
+To tune a pad from the marker bank, press **Q-LINK** once and turn the top knob while playing the pad with your other hand. Each click adjusts Tune by 10 cents. Hold **SHIFT** and turn for one cent at a time.
 
-With **Trim** selected, **Mode** and **Sound** stay in place. Tap **Options** above the waveform to replace **Gain and fades** in the middle. Tap **Done** to bring it back. The data wheel moves through the visible controls.
+| Bank | Top knob | Second | Third | Bottom knob |
+|---|---|---|---|---|
+| Trim | Start | End | Loop start | Loop end |
+| Pitch | Tune | Wow | Velocity to pitch | Vintage |
+| Amp | Attack | Decay | Sustain | Release |
+| Filter | Filter type | Cutoff | Resonance | Filter envelope |
+
+Use the four Q-Links in the Trim bank to set the sample and loop boundaries. You can also rest a finger on a marker's tab and turn the data wheel. Each click moves the marker one screen pixel, or one frame with **SHIFT** (see [Hold and turn](../getting-started/the-screen.md#hold-and-turn)). Hold **SHIFT** and press **+** to zoom in, **SHIFT + –** to zoom out with any tool. Tap the wave to hear the sample. Open **Options** in Trim to see the zoomed area in the overview.
+
+**The tools.** From **Trim**, tap **Options** to reach the tool strip. Pick **Slice**, **Warp** or **Grain** there. Each of those tools keeps the strip above the wave so you can switch back to **Trim**. The tool you pick decides what a finger on the wave moves, what the section under it holds and what the Q-Links turn. Every tool's marks stay on the wave, but only the tool you pick has tabs along the top: the other tools' marks are grey lines with no tab, and you move them by picking their tool. **Trim** is Start, End, the loop and the fades. **Warp** is the pins that put the sound's hits on the beat, with the Warp section under the wave (see [Warp](#warp-put-the-hits-on-the-beat)). **Grain** is the grain window, where the grains start and how long they are, with the Grain section under the wave (see [Grain](shaping-a-pad.md#grain-stretch-and-smear)). **Slice** is the cuts that make slices, with the Slice and Put on sections under the wave (see [Slice](#slice-cut-across-the-pads)). Finish recording before switching tools.
+
+In **Trim**, tap **Options** to replace the waveform with all three sections below. The Q-Link controls stay on the right. Tap **Done** to restore the waveform.
 
 - **Mode:** how a hit plays (**One shot**, **Gate**, **Toggle**, **Loop** or **Granular**), the **Loop** (**Off**, **Forward** or **Ping-pong**) and its **Crossfade**, which smooths a forward loop's seam. Tap a button to pick it.
 - **Gain and fades:** the **Gain**, **Fade in** and **Fade out** knobs, and **Normalize to 0 dB**.
 - **Options:** **Reverse**, how markers **Snap** (off, to a zero crossing, or to 16ths) and which **Channels** play.
-- **Sound:** how the pad plays its sound, four controls at a time. Tap **Amp** for its envelope (**Attack**, **Decay**, **Sustain**, **Release**), **Filter** for the filter (its type, **Cutoff**, **Resonance** and **Env depth**), **Pitch** for **Tune**, **Wow/flutter**, **Vel → pitch** (harder hits play higher) and **Vintage**, or **Movement** for what the LFO moves (**LFO to**), its **LFO rate** and **LFO depth**, and the **Pitch env**. **Grain** shows the grain cloud's **Position**, **Size**, **Density** and **Pitch** (grey until the pad's Mode is Granular). The first four are Edit pad's own controls (see [Shaping how a pad plays](shaping-a-pad.md)): a change here shows there, and the other way round. Turning **Tune** here tunes the whole pad.
 
-**Tune while playing.** Choose **Sound → Pitch**, tap **Tune** and lift your finger. Turn the wheel with one hand and play the pad with the other. Press the wheel to return to navigation.
+**Movement** and **Grain** beside the numbered banks are extra pages with no numbered hardware LED. **Movement** sets the LFO target, rate, depth and pitch envelope. **Grain** adjusts position, size, density and pitch once **Mode** is **Granular**. To edit the grain window on the waveform, use **Options → Grain**. Press **Q-LINK** from either extra page to return to the Trim bank.
 
-**With the wheel alone**, turn past the last tool setting to **Sound**. Press the wheel, turn to **Pitch**, then press again. Turn one click to **Tune**, press to edit and turn to adjust. Press again to finish. Turn left to go back through the tool settings.
+**Tune while playing.** Tap **Pitch**, tap **Tune** and lift your finger. Turn the wheel with one hand and play the pad with the other. Press the wheel to return to navigation. Tune changes the whole pad, just as it does in [Edit pad](shaping-a-pad.md).
+
+**With the wheel alone**, select the bank row. Press the wheel, turn to **Pitch**, then press again. Turn one click to **Tune**, press to edit and turn to adjust. Press again to finish.
 
 **By touch**, drag a knob up or down. One drag is one **UNDO**. Tap ‹ › or − + to step a setting. You can also [hold a control and turn the wheel](../getting-started/the-screen.md#hold-and-turn). The pad bar above the waveform shows its name and changing value until you lift your finger. A grey control has nothing to do yet, such as Crossfade without a forward loop, or the filter's controls while the filter is off; tap it and the hint line says why.
 
@@ -209,7 +232,7 @@ Pins only work while the sound is stretched. With Warp on Repitch, the sound pla
 
 {{shot: sample-chop | The Slice tool: the break cut into 15 slices at its hits, slice 3 picked, each slice's pad named under the wave (A6 to B4), with the Slice section (Method, its setting, the slice, Split, Merge and Clear) and the Put on section (the bank's pad map, where they go, Phrase and the Chop button) under it.}}
 
-**Chopping** cuts a sample into slices, one per pad, so you can replay a drum break in a new order or pick out single hits. Tap **Slice** in the tools strip over the wave (or **Chop to pads** at the top right). The slices show on the wave, numbered and each in a colour of its own, and the strip under the wave names the pad each one will land on ("A6", "A7" and so on). The panel under it has two sections: **Slice**, how the sound is cut, and **Put on**, where the slices go.
+**Chopping** cuts a sample into slices, one per pad, so you can replay a drum break in a new order or pick out single hits. From **Trim**, tap **Options → Slice** or **Options → Chop to pads**. The slices show on the wave, numbered and each in a colour of its own, and the strip under the wave names the pad each one will land on ("A6", "A7" and so on). The panel under it has two sections: **Slice**, how the sound is cut, and **Put on**, where the slices go.
 
 1. Step **Method** with its ‹ ›: **Transient** cuts at each hit, **Beat** on the beats, **Grid** into equal pieces, **Silence** at the gaps, **Pitch** where the note changes (below), **Manual** leaves the cuts to you, and **Live** cuts where you play (below).
 2. Drag the **Sensitivity** knob (or turn Q-Link 1) up for more slices, down for fewer (on Beat, Grid, Silence and Pitch the knob sets the slice length, the number of slices, the threshold or the change).

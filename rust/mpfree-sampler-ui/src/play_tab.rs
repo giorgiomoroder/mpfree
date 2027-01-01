@@ -3407,7 +3407,7 @@ fn step_tune(cents: i32, delta: i32) -> i32 {
 /// `p` with row `row` (of layer `layer`, for a layer's rows) turned by a
 /// Q-Link `delta` detents, finer with `fine`; None for a row that steps as
 /// its arrows do (a choice).
-fn turned(p: &Pad, layer: usize, row: Row, delta: i32, fine: bool) -> Option<Pad> {
+pub(crate) fn turned(p: &Pad, layer: usize, row: Row, delta: i32, fine: bool) -> Option<Pad> {
     let mut p = p.clone();
     let d = delta as f32;
     // A fraction (0 to 1, or -1 to 1) moved 1 % a detent, 0.2 % with SHIFT.
@@ -3501,7 +3501,7 @@ fn turned(p: &Pad, layer: usize, row: Row, delta: i32, fine: bool) -> Option<Pad
 
 /// Why a row has nothing to change now, for its Q-Link card: the filter's
 /// rows while it is off, the keys' while the pad is no keygroup, and so on.
-fn faint_why(st: &PlayState, row: Row) -> Option<&'static str> {
+pub(crate) fn faint_why(st: &PlayState, row: Row) -> Option<&'static str> {
     let p = &st.settings;
     match row {
         Row::Cutoff
@@ -3858,7 +3858,7 @@ fn knob_pos(st: &PlayState, layer: usize, row: Row) -> f32 {
 
 /// A value on a Q-Link card: "310 ms" as ("310", "ms"); a value without a
 /// unit ("Center", "Group 2", "L 10") whole.
-fn card_text(text: &str) -> (String, String) {
+pub(crate) fn card_text(text: &str) -> (String, String) {
     const UNITS: [&str; 9] = ["ms", "s", "Hz", "kHz", "%", "dB", "st", "oct", "voices"];
     match text.rsplit_once(' ') {
         Some((v, u)) if UNITS.contains(&u) => (v.to_string(), u.to_string()),

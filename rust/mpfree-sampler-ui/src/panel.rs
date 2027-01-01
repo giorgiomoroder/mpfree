@@ -175,6 +175,9 @@ pub struct Item {
     /// In Roomier Sound, align a switch or selector with the knobs. The
     /// value gets the full column width below the switch or arrow buttons.
     pub(crate) beside_knobs: bool,
+    /// The Sound bank selector is on a separate control strip. Keep its
+    /// row addressable by wheel while drawing rows 1–4 as the Q-Link rail.
+    pub(crate) bank_selector: bool,
     /// A knob's name on two lines where one is too narrow for it ("Size /
     /// spray"), so every name reads whole; the knob sits a line lower. A
     /// button with it stands among such knobs (Grains' Spray shape): as
@@ -198,6 +201,7 @@ impl Item {
             width: 0,
             label: false,
             beside_knobs: false,
+            bank_selector: false,
             tall: false,
             under: false,
             height: 0,
@@ -276,6 +280,13 @@ impl Section {
 
     pub(crate) fn set_roomier(&mut self) {
         self.roomier = true;
+    }
+
+    fn bank_selector(&self) -> bool {
+        self.lines
+            .first()
+            .and_then(|line| line.first())
+            .is_some_and(|it| it.bank_selector)
     }
 
     fn heading_h(&self) -> i32 {
@@ -569,6 +580,14 @@ fn option_rects(r: Rect, options: &[String]) -> Vec<Rect> {
 }
 
 impl Panel {
+    fn knob_target(&self, p: &Placed) -> Rect {
+        if self.sections.first().is_some_and(Section::bank_selector) {
+            p.rect
+        } else {
+            p.rect.inset(-5)
+        }
+    }
+
     /// Whether the wheel can land on this row in the current layout.
     /// A panel can leave a control out while retaining its row number.
     pub fn has_row(&self, row: usize) -> bool {
@@ -613,6 +632,26 @@ impl Panel {
         let mut out = Vec::new();
         for (s, sr) in self.sections.iter().zip(self.section_rects(r)) {
             let inner = sr.inset(PAD);
+            if s.bank_selector() {
+                for k in 0..4 {
+                    if controls.get(k + 1).is_none() {
+                        break;
+                    }
+                    let y = |i: usize| sr.y + (sr.h + 6) * i as i32 / 4;
+                    let control = Rect::new(sr.x, y(k), sr.w, y(k + 1) - y(k) - 6);
+                    out.push(Placed {
+                        row: k + 1,
+                        rect: control,
+                        control,
+                        options: Vec::new(),
+                        tall: false,
+                        roomier: true,
+                        beside_knobs: false,
+                        caption: None,
+                    });
+                }
+                continue;
+            }
             let mut body = inner.take_top(s.heading_h() + HEAD_GAP).1;
             let label_h = if s.roomier { ROOMIER_LABEL_H } else { LABEL_H };
             if !s.foot.is_empty() {
@@ -891,7 +930,7 @@ pub fn targets(
                 // Fit the held outline outside the label and value, as
                 // for the selected knob. A knob at the top cannot go up.
                 out.push(
-                    Target::drag("knob", k, name.clone(), p.rect.inset(-5))
+                    Target::drag("knob", k, name.clone(), panel.knob_target(&p))
                         .disabled_if(c.faint || *pos >= 1.0),
                 );
             }
@@ -960,7 +999,7 @@ pub fn held(
     let name = names.get(p.row).cloned().unwrap_or_default();
     match c.look {
         Look::Button(_) | Look::Primary(_) => None,
-        Look::Knob { .. } => Some(Target::drag("knob", p.row, name, p.rect.inset(-5))),
+        Look::Knob { .. } => Some(Target::drag("knob", p.row, name, panel.knob_target(&p))),
         Look::Slider { .. } => Some(Target::drag("slider", p.row, name, p.control)),
         _ => Some(Target::tap("control", p.row, name, p.control)),
     }
@@ -1073,6 +1112,62 @@ pub fn paint(
     editing: bool,
 ) {
     let t = cx.theme.clone();
+    if panel.sections.first().is_some_and(Section::bank_selector) {
+        for p in panel.place(r, controls) {
+            let row = p.row;
+            let c = &controls[row];
+            let active = selected == row && !c.faint;
+            let bg = if active { t.accent } else { t.surface };
+            let ink = if c.faint {
+                t.text_faint
+            } else if active {
+                t.on_accent
+            } else {
+                t.text
+            };
+            let b = p.control;
+            cx.canvas.fill_rect(b, t.outline);
+            cx.canvas.fill_rect(b.inset(1), bg);
+            if active && editing {
+                cx.canvas.stroke_round_rect(b.inset(4), 0, 2, ink);
+            }
+            let (head, body) = b.inset_xy(12, 7).take_top(30);
+            let name = match names[row].as_str() {
+                "Wow & flutter" => "Wow",
+                "Filter envelope" => "Env",
+                other => other,
+            };
+            let label = format!("Q{row}  {name}");
+            let px = fit(cx, FontId::Mono, 24., 14., &label, head.w);
+            cx.text(FontId::Mono, px, head, Align::Left, ink, &label);
+            let value = &values[row];
+            let (body, align) = if matches!(c.look, Look::Chip) {
+                let (less, mid, more) = p.arrows(&c.look);
+                cx.text(
+                    FontId::Mono,
+                    32.,
+                    less.intersect(body),
+                    Align::Center,
+                    ink,
+                    "‹",
+                );
+                cx.text(
+                    FontId::Mono,
+                    32.,
+                    more.intersect(body),
+                    Align::Center,
+                    ink,
+                    "›",
+                );
+                (mid.intersect(body), Align::Center)
+            } else {
+                (body, Align::Right)
+            };
+            let px = fit(cx, FontId::Mono, 37., 14., value, body.w);
+            cx.text(FontId::Mono, px, body, align, ink, value);
+        }
+        return;
+    }
     for (s, sr) in panel.sections.iter().zip(panel.section_rects(r)) {
         cx.canvas.fill_round_rect(sr, t.round(12), t.surface);
         if s.lit {

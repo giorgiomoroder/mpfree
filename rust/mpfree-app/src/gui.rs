@@ -2204,6 +2204,8 @@ pub enum FromUi {
     /// with nothing to turn), when they change: MIDI Follow sends them
     /// back to its controller's lights or faders, if asked to.
     QLinkValues([Option<u8>; 4]),
+    /// Hardware bank LEDs, zero based. None clears all four.
+    QLinkIndicator(Option<u8>),
     /// The pattern's ‹ or › while the pads are steps: the pads show this
     /// page too.
     StepPage(usize),
@@ -2244,6 +2246,10 @@ pub enum FromUi {
     Overlay(bool),
     /// A touch changed whether the Sample wheel edits or browses.
     SampleEditing(bool),
+    TrackMute {
+        track: usize,
+        mute: bool,
+    },
     /// Confirmed exit from the MPC OS launcher.
     ReturnToAkai,
     /// Sample Recall opened (true) or closed: while open, PLAY, REC and
@@ -3124,6 +3130,8 @@ pub struct Player {
     /// The Q-Link column's values last handed to the audio thread
     /// ([`Player::qlink_values_changed`]).
     qlink_sent: [Option<u8>; 4],
+    /// Outer None until the first successful send, including a clear.
+    qlink_indicator_sent: Option<Option<u8>>,
     /// The note inspector's Q-Link turns (piano roll plan 1C.1).
     note_turn: NoteTurn,
     /// The time engine's bar and Arrange page, and what they show.
@@ -3358,6 +3366,7 @@ impl Player {
         backdrop: Option<Arc<Image>>,
     ) -> Player {
         let mut ui = Ui::new(Theme::dark(), fonts, size.0, size.1);
+        ui.set_amber_page(sample_page::PAGE);
         let names: Vec<&str> = tabs(false).iter().map(|v| v.name()).collect();
         let mut header = Header::new(&names);
         // The Mix tab took the mixer icon's job, and the folder icon took
@@ -3928,6 +3937,7 @@ impl Player {
             #[cfg(test)]
             said_all: Vec::new(),
             qlink_sent: [None; 4],
+            qlink_indicator_sent: None,
             note_turn: NoteTurn::default(),
             time_page,
             time: TimeState::default(),
@@ -6164,6 +6174,49 @@ impl Player {
             })));
     }
 
+    /// Follow the owner of the knobs, including changes from touch, step
+    /// holds and page switches. A page without banks clears the lights.
+    fn qlink_indicator(&self) -> Option<u8> {
+        use crate::looper_page::LoopBank;
+        use play_page::HeldBank;
+        if let Some(c) = &self.controller {
+            return (c.bank < 4).then_some(c.bank as u8);
+        }
+        match self.view {
+            View::Sample if self.ui.page() == sample_page::PAGE => {
+                self.sample.trim_bank().map(|bank| bank as u8)
+            }
+            View::Looper if self.ui.page() == LOOPER_PAGE => Some(match self.looper_page.bank() {
+                LoopBank::First => 0,
+                LoopBank::Second => 1,
+                LoopBank::Picked => 2,
+            }),
+            View::Chain | View::Macros => Some(self.chain_page.bind.shown() as u8),
+            View::Play | View::Sequencer | View::Arrange => {
+                if self.band_showing()
+                    || self.steps_continuing()
+                    || self.patch_showing()
+                    || self.xy_setup_showing()
+                {
+                    return None;
+                }
+                // A held step overrides the macro bank. A step picked on
+                // screen only owns the column when macros aren't showing.
+                if self.play.held.is_some()
+                    || (self.play.inspecting() && !self.chain_page.drives(self.view))
+                {
+                    return Some(match self.play.held_bank() {
+                        HeldBank::Step => 0,
+                        HeldBank::Trig => 1,
+                        HeldBank::Sound => 2,
+                    });
+                }
+                Some(self.chain_page.bind.shown() as u8)
+            }
+            _ => None,
+        }
+    }
+
     /// The Q-Link column's four values (0 to 127; None for a blank card),
     /// the Looper tab's own column while it shows.
     pub fn qlink_values(&self) -> [Option<u8>; 4] {
@@ -7369,12 +7422,30 @@ impl Player {
         })
     }
 
-    /// Q-LINK: the column's next bank where it has macro banks (Play, the
-    /// chain editor, the macros panel).
-    /// Q-LINK: the Q-Link column's next bank; SHIFT + Q-LINK (`back`),
-    /// the one before, as on the MPC.
+    /// Q-LINK steps the current page's assignments forward. SHIFT reverses.
     fn step_qlink_bank(&mut self, back: bool) {
+        self.clear_classic();
         self.note_turn.end();
+        if self.view == View::Sample {
+            use mpfree_sampler_ui::{sound_panel::SOUND, wave_tab::QLINKS};
+            if self.browsing() {
+                return;
+            }
+            if let Some(bank) = self
+                .sample
+                .step_trim_bank(&mut self.ui, back, &mut self.outbox)
+            {
+                // A held control must not edit whatever just replaced it.
+                self.ui.cancel_touches_on(SOUND);
+                for name in QLINKS {
+                    self.ui.cancel_touches_on(name);
+                }
+                self.tell_held();
+                println!("q-link bank: Sample {}", bank + 1);
+                self.refresh_hint();
+            }
+            return;
+        }
         if self.view == View::Looper {
             // Loops 1-4, loops 5-8, the picked loop.
             let bank = self.looper_page.next_bank(&mut self.ui, back);
@@ -10392,7 +10463,7 @@ impl Player {
                 // it goes onto a pad.
                 View::Sample if self.sample.page() == sample_page::PAGE && self.sample.take_shown().is_some() => {
                     format!("Tap the wave: hear the take   ·   Send to pad, then hit a pad: put it there   ·   \
-                     SHIFT + wheel: another sound   ·   Q-Links 1-4: Start, End, loop   ·   {ROWS_HINT}")
+                     SHIFT + wheel: another sound   ·   {ROWS_HINT}")
                 }
                 // The Grain tool (one Sample page step 5): the grain window
                 // on the wave, the Grain section's parts.
@@ -10427,7 +10498,11 @@ impl Player {
                     "Choose a source and set when recording starts and ends   ·   Tap REC to arm".into()
                 }
                 View::Sample if self.sample.page() == sample_page::PAGE => {
-                    "Wheel to select   ·   Push and turn to edit   ·   SHIFT + − / + to zoom".into()
+                    let group = self.sample.trim_bank().map_or_else(
+                        || "Q-LINK to return to banks".to_string(),
+                        |b| format!("Q-LINK {}/4 {}", b + 1, ["Trim", "Pitch", "Amp", "Filter"][b]),
+                    );
+                    format!("{group}   ·   Wheel to select   ·   Push and turn to edit   ·   SHIFT + − / + to zoom")
                 }
                 View::Pads if self.perform.shown && self.ui.page() == crate::perform_tab::PAGE => {
                     let names = self.perform_names();
@@ -12644,6 +12719,7 @@ impl Player {
     /// The screen as it is now, painted again into a picture and made a
     /// PNG file (all four PAD BANK buttons, the MPC's screenshot).
     pub fn screen_picture(&mut self) -> Result<Vec<u8>, String> {
+        self.refresh_classic();
         let (w, h) = self.ui.size();
         let mut canvas = mpfree_ui::SoftCanvas::new(w, h);
         self.ui.paint(&mut canvas);
@@ -14449,6 +14525,9 @@ impl Player {
             RowKey::Arrow { delta, .. } => RowKey::Step(delta),
             k => k,
         };
+        if self.ui.page() == sample_page::PAGE && self.classic_rows(k) {
+            return;
+        }
         // The note editor with its drawer closed: the wheel, - / + and the
         // push open it, and the wheel and - / + do nothing more that time
         // (piano roll plan 1A.1).
@@ -14676,6 +14755,14 @@ impl Player {
             (v, RowKey::Pick(d)) if v.sampler() => {
                 if let Some(ev) = self.sample.pick_row(&mut self.ui, d) {
                     self.on_event(ev);
+                } else if d < 0
+                    && self.ui.page() == sample_page::PAGE
+                    && self
+                        .ui
+                        .rect_of(mpfree_sampler_ui::classic::CLASSIC)
+                        .is_some()
+                {
+                    self.classic_last();
                 }
             }
             (v, RowKey::Step(d)) if v.sampler() && !self.sample.has_list() => {
@@ -14901,12 +14988,12 @@ impl Player {
         // The Filter section's types or moves opened or closed: their hint.
         // The bar's Memory stepper picked, or stepped: its (step 22c-3b).
         let qlinks = format!(
-            "{} | {} | {:?} | {:?} | {}",
+            "{} | {} | {:?} | {:?} | {:?}",
             self.sample.play_qlinks_text(),
             self.sample.pads_qlinks_text(),
             self.sample.play_view_hint(),
             self.sample.memory_hint(),
-            self.sample.sound_editing(&self.ui)
+            (self.sample.sound_editing(&self.ui), self.sample.trim_page())
         );
         let live = self.sample.chop_live_method();
         if keys != self.sample_keys || live != self.sample_live || qlinks != self.sample_qlinks {
@@ -18983,6 +19070,7 @@ impl Player {
             return false;
         }
         self.let_go_of_fingers();
+        self.clear_classic();
         let shown = self.ui.show(page).is_ok();
         // A layer the wheel picked up on the Looper tab goes back.
         self.looper_page.sync_drag(&mut self.ui, self.status.shift);
@@ -19121,6 +19209,7 @@ impl Player {
                 | FromUi::HelpButton(_)
                 | FromUi::UndoReady(_)
                 | FromUi::PageSeen(_)
+                | FromUi::QLinkIndicator(_)
                 | FromUi::UndoHistory(_)
                 | FromUi::ReturnToAkai
                 | FromUi::Overlay(_)
@@ -19343,6 +19432,7 @@ impl Player {
         let tab = self.view != v;
         self.view = v;
         self.count_visit(v);
+        self.refresh_classic();
         if followed {
             // The play page took the Sequencer's Beats, or Play's own view.
             self.refresh_pads_bar();
@@ -19837,6 +19927,17 @@ impl Player {
             } else if self.ui.has_focus() {
                 self.ui.clear_focus();
             }
+        }
+        if phase == Touch::Down
+            && self.ui.page() == sample_page::PAGE
+            && ![
+                mpfree_sampler_ui::classic::CLASSIC,
+                mpfree_sampler_ui::wave_tab::FOOTER,
+            ]
+            .iter()
+            .any(|w| self.ui.rect_of(w).is_some_and(|r| r.contains(x, y)))
+        {
+            self.clear_classic();
         }
         let event = self.ui.touch(finger, phase, x, y);
         // Only a real touch opens a Sound knob. A Select generated by
@@ -20703,11 +20804,33 @@ impl Player {
             self.recall_event(&ev);
             return None;
         }
+        if self.classic_event(&ev) {
+            return None;
+        }
         if ev.widget.starts_with(sample_page::PREFIX) {
             let before = self.sample.page();
             let name = self.auto_synth_name();
             self.sample.set_auto_synth(&mut self.ui, name);
+            let old_bank = self.sample.trim_page();
             self.sample.event(&mut self.ui, &ev, &mut self.outbox);
+            if matches!(
+                ev.widget.as_str(),
+                mpfree_sampler_ui::sound_panel::SOUND | mpfree_sampler_ui::wave_tab::BANKS
+            ) && self.sample.trim_page() != old_bank
+            {
+                if self.sample.editing() {
+                    self.sample.set_editing(&mut self.ui, false);
+                    self.outbox.push(FromUi::SampleEditing(false));
+                }
+                // A second finger switching banks must release any old knob.
+                self.ui
+                    .cancel_touches_on(mpfree_sampler_ui::sound_panel::SOUND);
+                for name in mpfree_sampler_ui::wave_tab::QLINKS {
+                    self.ui.cancel_touches_on(name);
+                }
+                self.tell_held();
+                self.refresh_hint();
+            }
             // The Wave page's REC goes to the arm with the press, not a
             // frame later; Monitor's switch too.
             if let Some((kit, pad)) = self.sample.take_rec_here() {
@@ -20739,6 +20862,11 @@ impl Player {
                 if let Some(tab) = View::Sample.tab_index(self.settings.debug_mode) {
                     self.outbox.push(FromUi::Tab(tab));
                 }
+            }
+            let editing = self.sample.editing();
+            self.sample.sync_wave_focus(&mut self.ui);
+            if editing && !self.sample.editing() {
+                self.outbox.push(FromUi::SampleEditing(false));
             }
             self.sample_after(before);
             self.print_sample_lines();
@@ -22051,6 +22179,7 @@ impl Player {
 
     /// Advance animations by `dt` seconds.
     pub fn tick(&mut self, dt: f32) {
+        self.refresh_classic();
         // A finger held on a note of the roll picks it; what the Clips
         // page asks of the time engine on its own (that pick, Snap Auto's
         // division as the roll's zoom changes it).
@@ -23052,6 +23181,14 @@ fn send_actions(player: &mut Player, tx: &SyncSender<FromUi>) {
     }
     for page in player.take_seen() {
         player.send(tx, FromUi::PageSeen(page));
+    }
+    // Feedback is not an edit. If the queue is full retry the current
+    // bank next frame, not an obsolete intermediate button press.
+    let bank = player.qlink_indicator();
+    if player.qlink_indicator_sent != Some(bank)
+        && tx.try_send(FromUi::QLinkIndicator(bank)).is_ok()
+    {
+        player.qlink_indicator_sent = Some(bank);
     }
     // The Q-Links' values, for MIDI Follow's Send values back; with the
     // queue full they go again next time.
@@ -32171,6 +32308,7 @@ fn button_play() -> u8 {
     mpfree_controller::mpc_one::button::PLAY
 }
 
+mod classic;
 mod patches;
 #[cfg(test)]
 mod roomier_tests;
@@ -35549,6 +35687,90 @@ mod tests {
         assert_eq!(p.page(), NUMPAD_PAGE);
     }
 
+    #[test]
+    fn qlink_indicator_retries_only_the_current_bank_and_clears_on_exit() {
+        let mut p = sample_sampler(Fonts::embedded());
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let drain = || {
+            rx.try_iter()
+                .filter_map(|a| match a {
+                    FromUi::QLinkIndicator(bank) => Some(bank),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        send_actions(&mut p, &tx);
+        assert_eq!(drain(), [Some(0)]);
+        send_actions(&mut p, &tx);
+        assert!(drain().is_empty());
+        while tx.try_send(FromUi::StepPage(0)).is_ok() {}
+        p.apply(ToUi::QLinkBank);
+        send_actions(&mut p, &tx);
+        assert!(drain().is_empty());
+        assert_eq!(p.qlink_indicator_sent, Some(Some(0)));
+        p.apply(ToUi::QLinkBank);
+        send_actions(&mut p, &tx);
+        assert_eq!(drain(), [Some(2)]);
+        p.apply(ToUi::Show(View::Pads));
+        send_actions(&mut p, &tx);
+        assert_eq!(drain(), [None]);
+        send_actions(&mut p, &tx);
+        assert!(drain().is_empty());
+    }
+
+    #[test]
+    fn qlink_indicator_follows_play_macros_and_looper() {
+        let mut p = sample_player(Fonts::embedded());
+        assert_eq!(p.qlink_indicator(), Some(0));
+        for bank in [1, 2, 0] {
+            p.apply(ToUi::QLinkBank);
+            assert_eq!(p.qlink_indicator(), Some(bank));
+        }
+        p.apply(ToUi::Show(View::Macros));
+        assert_eq!(p.qlink_indicator(), Some(1));
+        p.apply(ToUi::QLinkBank);
+        assert_eq!(p.qlink_indicator(), Some(2));
+        let mut p = sample_looper(Fonts::embedded()).unwrap();
+        assert_eq!(p.qlink_indicator(), Some(0));
+        for bank in [2, 1, 0] {
+            p.apply(ToUi::QLinkBankBack);
+            assert_eq!(p.qlink_indicator(), Some(bank));
+        }
+    }
+
+    #[test]
+    fn sample_qlink_banks_route_to_sound_and_keep_markers_independent() {
+        use mpfree_sampler_ui::{
+            sample::PAD,
+            wave_tab::{QLINKS, WAVE},
+            widgets::KnobCard,
+        };
+        let mut p = sample_sampler(Fonts::embedded());
+        let tune = |p: &Player| p.sample.project(0).unwrap().pad(PAD).unwrap().tune_cents;
+        let start = |p: &Player| p.sample.state().unwrap().region.start;
+        let job = |p: &Player| p.ui.get::<KnobCard>(QLINKS[0]).unwrap().job().to_string();
+        let (at, cents) = (start(&p), tune(&p));
+        assert_eq!(job(&p), "Start");
+        p.apply(ToUi::QLinkBank);
+        assert_eq!(p.sample.trim_bank(), Some(1));
+        assert_eq!(job(&p), "Tune");
+        p.apply(ToUi::SampleQLink(0, 1));
+        assert_eq!(tune(&p), cents + 10);
+        assert_eq!(start(&p), at);
+        assert!(p.sample.held_marker(&mut p.ui, WAVE, 0, 1, true));
+        assert_eq!(start(&p), at + 1);
+        assert_eq!(tune(&p), cents + 10);
+        assert_eq!(job(&p), "Tune");
+        p.apply(ToUi::QLinkBank);
+        assert_eq!(job(&p), "Attack");
+        p.apply(ToUi::QLinkBank);
+        assert_eq!(p.sample.trim_bank(), Some(3));
+        p.apply(ToUi::QLinkBank);
+        assert_eq!(job(&p), "Start");
+        p.apply(ToUi::QLinkBankBack);
+        assert_eq!(p.sample.trim_bank(), Some(3));
+    }
+
     /// Hold a marker's tab and turn: it moves a screen pixel a detent at the
     /// zoom showing, a frame with SHIFT, and the lift moves nothing more.
     #[test]
@@ -35684,6 +35906,7 @@ mod tests {
         p.apply(ToUi::StepsHeld(Some((2, vec![4]))));
         let (title, cards) = column(&p);
         assert_eq!(title, "Q-Links · Step 5 · Step");
+        assert_eq!(p.qlink_indicator(), Some(0));
         assert_eq!(
             (cards[0].name.as_str(), cards[0].value.as_str()),
             ("Velocity", "120")
@@ -35722,6 +35945,7 @@ mod tests {
         p.apply(ToUi::QLinkBank);
         let (title, cards) = column(&p);
         assert_eq!(title, "Q-Links · Steps 5, 13 · Trig");
+        assert_eq!(p.qlink_indicator(), Some(1));
         assert_eq!(
             (cards[0].name.as_str(), cards[0].value.as_str()),
             ("Condition", "always")
@@ -35745,6 +35969,7 @@ mod tests {
         p.apply(ToUi::QLinkBank);
         let (title, cards) = column(&p);
         assert_eq!(title, "Q-Links · Steps 5, 13 · Sound");
+        assert_eq!(p.qlink_indicator(), Some(2));
         let names: Vec<&str> = cards.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["Tune", "Decay", "Filter", "Level"]);
         assert!(cards[0].color.is_none(), "no lock yet");
@@ -47858,48 +48083,61 @@ mod tests {
 
     #[test]
     fn the_sample_tabs_q_links_sit_in_the_right_hand_column_and_a_drag_turns_one() {
-        use mpfree_sampler_ui::wave_tab;
-        use mpfree_sampler_ui::widgets::KnobCard;
+        use mpfree_sampler_ui::widgets::{KnobCard, SettingList};
+        use mpfree_sampler_ui::{panel, sound_panel, wave_tab};
         let mut p = sample_sampler(Fonts::embedded());
         let (w, _) = p.ui.size();
-        // The four cards down the right, as on every page, Q-Link 1 at the top.
-        let cards: Vec<_> = wave_tab::QLINKS
-            .iter()
-            .map(|q| p.ui.rect_of(q).unwrap())
+        // Trim has one touchable Sound column. Its rows follow Q1 to Q4.
+        let rail = p.ui.rect_of(sound_panel::SOUND).unwrap();
+        let controls = p.ui.get::<SettingList>(sound_panel::SOUND).unwrap();
+        let cards: Vec<_> = (1..=4)
+            .map(|index| controls.control_rect(rail, index).unwrap())
             .collect();
         for (k, r) in cards.iter().enumerate() {
-            assert_eq!((r.w, r.right()), (128, w - p.ui.theme.gap), "card {k}");
+            assert_eq!(
+                (r.w, r.right()),
+                (sound_panel::ROOMIER_WIDTH, w - p.ui.theme.gap),
+                "card {k}"
+            );
             if k > 0 {
                 assert!(r.y > cards[k - 1].bottom());
             }
         }
         let wave = p.ui.rect_of(wave_tab::WAVE).unwrap();
         assert!(wave.right() < cards[0].x);
-        assert_eq!(
-            p.ui.get::<KnobCard>(wave_tab::QLINKS[1]).unwrap().job(),
-            "End"
-        );
+        assert_eq!(controls.rows[2].name, "End");
+        let panel::Look::Knob { steps, .. } = &controls.controls[2].look else {
+            panic!("End should be a knob");
+        };
+        let px = panel::step_px(*steps);
         // A finger dragged down Q-Link 2's card three detents turns it as
         // the knob would: End moves earlier, one undo step.
         let end = p.sample.state().unwrap().region.end;
         let c = cards[1];
         let (x, y) = (c.x + c.w / 2, c.y + c.h / 2);
         p.touch(4, Touch::Down, x, y);
-        p.touch(4, Touch::Move, x, y + 10);
-        p.touch(4, Touch::Move, x, y + 25);
-        p.touch(4, Touch::Up, x, y + 25);
+        p.touch(4, Touch::Move, x, y + px);
+        p.touch(4, Touch::Move, x, y + 3 * px);
+        p.touch(4, Touch::Up, x, y + 3 * px);
         let moved = p.sample.state().unwrap().region.end;
         assert!(moved < end, "{moved} {end}");
         let mut turned = sample_sampler(Fonts::embedded());
-        turned.apply(ToUi::SampleQLink(1, -3));
+        // Each move snaps independently, so compare identical detent batches.
+        turned.apply(ToUi::SampleQLink(1, -1));
+        turned.apply(ToUi::SampleQLink(1, -2));
         assert_eq!(turned.sample.state().unwrap().region.end, moved);
         p.apply(ToUi::SampleUndo(false));
         assert_eq!(p.sample.state().unwrap().region.end, end);
-        // The Slice tool's cards are the same cards, with its own jobs.
+        // Slice still uses its own narrower cards.
+        open_trim_options(&mut p);
         pick_tool(&mut p, wave_tab::Tool::Slice);
         assert!(p.sample.slice_tool());
         for (k, q) in wave_tab::QLINKS.iter().enumerate() {
-            assert_eq!(p.ui.rect_of(q).unwrap(), cards[k], "{q}");
+            let r = p.ui.rect_of(q).unwrap();
+            assert_eq!((r.w, r.right()), (128, w - p.ui.theme.gap), "{q}");
+            if k > 0 {
+                assert!(r.y > p.ui.rect_of(wave_tab::QLINKS[k - 1]).unwrap().bottom());
+            }
         }
         let jobs: Vec<String> = wave_tab::QLINKS
             .iter()
@@ -48142,7 +48380,7 @@ mod tests {
             .get::<Label>("hint")
             .unwrap()
             .text
-            .contains("Q-Links 1-4: Start, End, loop"));
+            .contains("Q-LINK 1/4 Trim"));
         let (start, end) = (
             p.sample.state().unwrap().region.start,
             p.sample.state().unwrap().region.end,
@@ -48224,7 +48462,9 @@ mod tests {
         assert_eq!(p.page(), sample_page::EMPTY_PAGE);
         let card = p.ui.get::<Card>(sample_page::EMPTY).unwrap();
         assert_eq!(card.heading, "Pad A2 has no sound in kit 1 (Breaks)");
-        assert!(card.lines.iter().any(|(l, _)| l.contains("the Pads tab")));
+        assert!(card.lines.iter().any(|(l, _)| {
+            l.contains("Hold an empty pad and press REC") && l.contains("Browse to load a sound")
+        }));
         p.apply(ToUi::SamplePad(1));
         assert_eq!(
             (p.page(), p.sample.state().map(|s| s.pad)),
@@ -50043,11 +50283,22 @@ mod tests {
         assert!(settings(&p).keys.is_some());
     }
 
+    fn open_trim_options(p: &mut Player) {
+        use mpfree_sampler_ui::wave_tab::{OPTIONS, REGION};
+        let r = p.ui.rect_of(OPTIONS).unwrap();
+        for phase in [Touch::Down, Touch::Up] {
+            p.touch(1, phase, r.x + r.w / 2, r.y + r.h / 2);
+        }
+        assert!(p.ui.rect_of(REGION).is_some());
+        p.apply(ToUi::Rows(crate::app::RowKey::Pick(-100)));
+    }
+
     #[test]
     fn sample_wheel_push_on_a_button_returns_to_navigation() {
         use crate::app::RowKey;
         use mpfree_sampler_ui::{wave_tab::REGION, widgets::SettingList};
         let mut p = sample_sampler(Fonts::embedded());
+        open_trim_options(&mut p);
         let normalize = p.ui.get::<SettingList>(REGION).unwrap().buttons[0];
         p.apply(ToUi::Rows(RowKey::Pick(normalize as i32)));
         p.take_actions();
@@ -50065,11 +50316,17 @@ mod tests {
             widgets::SettingList,
         };
         let mut p = sample_sampler(Fonts::embedded());
+        open_trim_options(&mut p);
         for tool in Tool::ALL {
-            p.on_event(UiEvent {
-                widget: TOOLS.into(),
-                kind: EventKind::Tab(tool.index()),
-            });
+            if tool != Tool::Trim {
+                p.on_event(UiEvent {
+                    widget: TOOLS.into(),
+                    kind: EventKind::Tab(tool.index()),
+                });
+            }
+            // Move to the end first. A backward turn already at the
+            // first row would enter Main instead of moving to that row.
+            p.apply(ToUi::Rows(Pick(100)));
             p.apply(ToUi::Rows(Pick(-100)));
             let list = p.ui.get::<SettingList>(REGION).unwrap();
             let count = (0..list.rows.len())
@@ -50090,12 +50347,9 @@ mod tests {
     #[test]
     fn sample_wheel_reaches_each_sound_control_and_returns_to_the_wave() {
         use crate::app::RowKey::{Editing, Pick, Step};
-        use mpfree_sampler_ui::{
-            sound_panel::{Part, SOUND},
-            wave_tab::REGION,
-            widgets::SettingList,
-        };
+        use mpfree_sampler_ui::{sound_panel::SOUND, wave_tab::REGION, widgets::SettingList};
         let mut p = sample_sampler(Fonts::embedded());
+        open_trim_options(&mut p);
         let pad = mpfree_sampler_ui::sample::PAD;
         let cents = |p: &Player| p.sample.project(0).unwrap().pad(pad).unwrap().tune_cents;
         let row = |p: &Player, name| {
@@ -50111,12 +50365,9 @@ mod tests {
         p.apply(ToUi::Rows(Pick(-5)));
         assert!(row(&p, REGION).0 && !row(&p, SOUND).0);
         p.apply(ToUi::Rows(Pick(1)));
-        for part in Part::ALL {
+        for name in ["Trim", "Pitch", "Amp", "Filter", "Movement", "Grain"] {
             assert_eq!(row(&p, SOUND), (true, 0, false));
-            assert_eq!(
-                p.ui.get::<SettingList>(SOUND).unwrap().rows[0].value,
-                part.label()
-            );
+            assert_eq!(p.ui.get::<SettingList>(SOUND).unwrap().rows[0].value, name);
             for k in 1..=4 {
                 p.apply(ToUi::Rows(Pick(1)));
                 assert_eq!(row(&p, SOUND), (true, k, false));
@@ -50128,7 +50379,7 @@ mod tests {
         }
         assert_eq!(cents(&p), before);
         p.apply(ToUi::Rows(Editing(true)));
-        p.apply(ToUi::Rows(Step(2)));
+        p.apply(ToUi::Rows(Step(1)));
         p.apply(ToUi::Rows(Editing(false)));
         p.apply(ToUi::Rows(Pick(1)));
         assert_eq!(p.ui.get::<SettingList>(SOUND).unwrap().rows[1].name, "Tune");
@@ -50155,7 +50406,7 @@ mod tests {
         let mut p = sample_sampler(Fonts::embedded());
         p.on_event(UiEvent {
             widget: SOUND.into(),
-            kind: EventKind::Step { index: 0, delta: 2 },
+            kind: EventKind::Step { index: 0, delta: 1 },
         });
         let knob =
             p.ui.get::<SettingList>(SOUND)
@@ -50219,9 +50470,9 @@ mod tests {
                 .clone()
         };
         let tune = |p: &Player| p.sample.project(0).unwrap().pad(pad).unwrap().tune_cents;
-        assert_eq!(shown(&p, 0), "Amp", "Amp first");
-        // Pitch, two parts on: its first control is Tune.
-        step(&mut p, 0, 2);
+        assert_eq!(shown(&p, 0), "Trim", "markers first");
+        // Pitch, one bank on: its first control is Tune.
+        step(&mut p, 0, 1);
         assert_eq!(Part::Pitch.rows()[0], Row::Tune);
         assert_eq!(shown(&p, 0), "Pitch");
         let before = tune(&p);

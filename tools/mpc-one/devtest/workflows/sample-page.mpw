@@ -19,6 +19,7 @@ pad 3 100
 wait 2
 mark loop
 tap header tab Sample
+tap smp-options-btn button Options
 tap smp-region choice Mode: Loop
 tap smp-region choice Loop: Forward
 pad-down 1 100

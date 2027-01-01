@@ -614,6 +614,7 @@ struct Page {
 
 pub struct Ui {
     pub theme: Theme,
+    sample_amber_page: Option<String>,
     pub fonts: Fonts,
     size: (i32, i32),
     widgets: Vec<(String, Box<dyn Widget>, bool)>,
@@ -724,12 +725,18 @@ fn reading_order(ts: Vec<Target>) -> Vec<Target> {
 }
 
 impl Ui {
+    pub fn set_amber_page(&mut self, name: &str) {
+        self.sample_amber_page = Some(name.to_owned());
+        self.invalidate();
+    }
+
     pub fn new(theme: Theme, mut fonts: Fonts, width: i32, height: i32) -> Ui {
         fonts.set_roles(theme.face_body, theme.face_title);
         crate::sizes::TextSize::set(theme.text_size);
         crate::sizes::ControlSize::set(theme.control_size);
         Ui {
             theme,
+            sample_amber_page: None,
             fonts,
             size: (width, height),
             widgets: Vec::new(),
@@ -1498,9 +1505,17 @@ impl Ui {
         };
         let mut damage = Vec::new();
         let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        let mut styled = Styled::new(canvas, &self.theme);
+        let amber;
+        let use_amber = self.sample_amber_page.as_deref() == Some(page.name.as_str());
+        self.fonts.set_sample_bitmap(use_amber);
+        let theme = if use_amber {
+            amber = self.theme.sample_amber();
+            &amber
+        } else {
+            &self.theme
+        };
+        let mut styled = Styled::new(canvas, theme);
         let canvas: &mut dyn Canvas = &mut styled;
-        let theme = &self.theme;
         // Whether a fill in the background hides what was under it (the
         // theme's backdrop is opaque); a theme file can make it see-through.
         let bg_covers =
@@ -1632,6 +1647,7 @@ impl Ui {
         *full = false;
         self.drawn = drawn;
         self.hold_drawn = self.hold_fill;
+        self.fonts.set_sample_bitmap(false);
         damage
     }
 }

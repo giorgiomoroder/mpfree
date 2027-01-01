@@ -1553,7 +1553,7 @@ impl SamplePage {
             wholes: mpsc::channel(),
             on_stick_now: mpsc::channel(),
             look_in: 0.0,
-            wave_focus: WaveFocus::Region,
+            wave_focus: WaveFocus::Sound,
             memory_stale: false,
             in_files: HashSet::new(),
             left_out: Vec::new(),
@@ -2499,6 +2499,9 @@ impl SamplePage {
             std::slice::from_ref(&active)
         };
         for &name in lists {
+            if wave && ui.rect_of(name).is_none() {
+                continue;
+            }
             if let Some(l) = ui.get::<SettingList>(name) {
                 for k in 0..l.rows.len() {
                     if l.panel.as_ref().is_none_or(|p| p.has_row(k)) {
@@ -4542,8 +4545,41 @@ impl SamplePage {
         })
     }
 
+    pub fn trim_page(&self) -> Option<usize> {
+        if self.page() != PAGE {
+            return None;
+        }
+        self.tab.as_ref()?.trim_page()
+    }
+
+    pub fn trim_bank(&self) -> Option<usize> {
+        self.trim_page().filter(|&index| index < 4)
+    }
+
+    pub fn step_trim_bank(
+        &mut self,
+        ui: &mut Ui,
+        back: bool,
+        out: &mut Vec<FromUi>,
+    ) -> Option<usize> {
+        if ui.page() != PAGE || self.trim_page().is_none() {
+            return None;
+        }
+        self.lift();
+        // A latched wheel edit must not start changing another parameter
+        // when a bank replaces the Sound controls under the selection.
+        if self.editing && self.list() == Some(SOUND) {
+            self.set_editing(ui, false);
+            out.push(FromUi::SampleEditing(false));
+        }
+        self.tab
+            .as_mut()?
+            .step_trim_bank(ui, self.state.as_ref()?, back)
+    }
+
     /// Q-Link `knob` (0-3) turned by `ticks` detents; `fine` (SHIFT held)
-    /// turns finer. On Wave they move Start, End, Loop start and Loop end
+    /// turns finer. On Wave they turn the selected Sound bank or, by
+    /// default, move Start, End, Loop start and Loop end
     /// (one frame a detent with SHIFT); with the Slice tool the setting,
     /// the slice, its start and the first pad; on Play the open section's
     /// four rows;
@@ -4604,7 +4640,17 @@ impl SamplePage {
         else {
             return false;
         };
-        self.qlink(ui, k, delta, fine);
+        if self.tool() == Tool::Trim {
+            self.turned();
+            let (Some(tab), Some(st)) = (self.tab.as_mut(), self.state.as_ref()) else {
+                return false;
+            };
+            if let Some(a) = tab.marker_turn(ui, st, k, delta, fine) {
+                self.act(ui, a, &mut Vec::new());
+            }
+        } else {
+            self.qlink(ui, k, delta, fine);
+        }
         true
     }
 
@@ -10469,13 +10515,40 @@ impl SamplePage {
         })
     }
 
+    pub fn editing(&self) -> bool {
+        self.editing
+    }
+    pub fn sync_wave_focus(&mut self, ui: &mut Ui) {
+        if self.page() != PAGE {
+            return;
+        }
+        if self.wave_focus == WaveFocus::Region
+            && ui.rect_of(wave_tab::REGION).is_none()
+            && ui.rect_of(SOUND).is_some()
+        {
+            self.wave_focus = WaveFocus::Sound;
+            self.set_editing(ui, false);
+            self.show_memory(ui);
+        } else if self.wave_focus == WaveFocus::Sound
+            && ui.rect_of(SOUND).is_none()
+            && ui.rect_of(wave_tab::REGION).is_some()
+        {
+            self.wave_focus = WaveFocus::Region;
+            self.set_editing(ui, false);
+            self.show_memory(ui);
+        }
+    }
     /// The bar shows the Memory stepper as it is now, and the panel
     /// outlines its row only while the stepper isn't picked. Only a change
     /// is drawn.
     fn show_memory(&mut self, ui: &mut Ui) {
         let stepper = self.memory_stepper();
         if stepper.is_none() && self.wave_focus == WaveFocus::Memory {
-            self.wave_focus = WaveFocus::Region;
+            self.wave_focus = if ui.rect_of(wave_tab::REGION).is_some() {
+                WaveFocus::Region
+            } else {
+                WaveFocus::Sound
+            };
         }
         let stepper = stepper.map(|s| BarStepper {
             picked: self.wave_focus == WaveFocus::Memory,

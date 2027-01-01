@@ -2141,6 +2141,8 @@ pub struct App {
     /// What the transport buttons' lights last showed, by note
     /// ([`App::transport_lights`]); `None` until first sent.
     lights_shown: [Option<u8>; 128],
+    /// Zero-based bank shown by the screen, or no bank lamps.
+    pub qlink_indicator: Option<u8>,
     /// The page showing has something to undo (the screen says): UNDO's
     /// light is bright while idle.
     undo_ready: bool,
@@ -2387,6 +2389,7 @@ impl App {
             perform: false,
             rec: crate::rec_arm::RecArm::default(),
             lights_shown: Self::startup_transport_lights(),
+            qlink_indicator: None,
             undo_ready: false,
             overlay: false,
             recall_open: false,
@@ -4336,7 +4339,8 @@ impl App {
             // Q-LINK: the column's next bank (Macros 1-4, 5-8, the page's
             // own knobs), where the column has macro banks (layout spec 4b);
             // on the Looper tab, loops 1-4's levels, 5-8's, the picked
-            // loop's knobs. SHIFT + Q-LINK: the bank before, as on the MPC.
+            // loop's knobs. On Sample, Trim/Pitch/Amp/Filter.
+            // SHIFT + Q-LINK: the bank before, as on the MPC.
             if matches!(
                 self.view,
                 View::Play
@@ -4345,6 +4349,7 @@ impl App {
                     | View::Chain
                     | View::Macros
                     | View::Looper
+                    | View::Sample
             ) {
                 vec![if shift {
                     Effect::QLinkBankBack
@@ -7448,6 +7453,10 @@ mod tests {
         let fx = held(&mut app, button::SHIFT, |a| press(a, button::Q_LINK));
         assert_eq!(fx, [Effect::QLinkBankBack]);
         app.open_tab(View::Sample);
+        assert_eq!(press(&mut app, button::Q_LINK), [Effect::QLinkBank]);
+        let fx = held(&mut app, button::SHIFT, |a| press(a, button::Q_LINK));
+        assert_eq!(fx, [Effect::QLinkBankBack]);
+        app.open_tab(View::Pads);
         assert!(held(&mut app, button::SHIFT, |a| press(a, button::Q_LINK)).is_empty());
     }
 

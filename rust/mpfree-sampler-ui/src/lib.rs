@@ -64,6 +64,7 @@
 
 pub mod auto_tab;
 pub mod auto_widgets;
+pub mod classic;
 pub mod command;
 pub mod grain_tab;
 pub mod grain_tool;

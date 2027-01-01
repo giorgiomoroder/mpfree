@@ -1876,6 +1876,28 @@ impl Ports {
         Ok(())
     }
 
+    /// Keep private-port lights ordered with the CV writer when active.
+    fn qlink_lights(
+        &mut self,
+        cv_out: &mut cv_out::CvOut,
+        lights: &mut Option<akai::QLinkLights>,
+        bank: Option<u8>,
+        out: &mut Out,
+    ) {
+        let Some(mut active) = lights.take() else {
+            return;
+        };
+        for light in active.update(bank) {
+            if cv_out.light(&light) {
+                self.tap(true, &light);
+            } else if let Err(e) = self.send(true, &light) {
+                out.note(&format!("Q-Link lights disabled for this session: {e}"));
+                return;
+            }
+        }
+        *lights = Some(active);
+    }
+
     /// Send a list of messages and show them all, six to a line.
     fn send_batch(
         &mut self,
@@ -11512,6 +11534,7 @@ fn player_session(
     // files; its MIDI file hears the notes as MIDI Out would send them.
     let mut export = export::Host::new();
     let mut cv_out = cv_out::CvOut::new(RATE, MIDI_OUT_LEAD);
+    let mut qlink_lights = Some(akai::QLinkLights::default());
     // Prefs' "Send MIDI and CV out" as last applied (None: not yet).
     let mut sends: Option<bool> = None;
     let mut usb = UsbKeys::start(
@@ -15454,6 +15477,7 @@ fn player_session(
             layer_kits_shown = Some(layer_kits);
             out.show(gui::ToUi::PadsLayerKits(layer_kits));
         }
+        ports.qlink_lights(&mut cv_out, &mut qlink_lights, app.qlink_indicator, out);
         // The PAD BANK buttons found so far: the bank playing is lit, or
         // TRACK MUTE's bank while the pads mute tracks.
         if bank_lights && ((app.pads_are_steps() && app.main_held().is_none()) || controller.on()) {
@@ -17474,6 +17498,8 @@ fn player_session(
             break;
         }
     }
+    // Clear the bank before either private-port writer drains on exit.
+    ports.qlink_lights(&mut cv_out, &mut qlink_lights, None, out);
     if let Some(report) = output_check.and_then(|mut c| c.finish_window(mix.level())) {
         out.show(gui::ToUi::OutputCheck(report));
     }

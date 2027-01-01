@@ -54,9 +54,9 @@ use mpfree_ui::{Color, ColorKey, EventKind, Paint, Role, Ui, UiEvent};
 use crate::grain_tab::{self, CloudNow};
 use crate::grain_tool::{self, GrainPart};
 use crate::panel::{Control, Item, Look, Panel, Section};
-use crate::play_tab::{PlayAction, PlayState};
+use crate::play_tab::{self, PlayAction, PlayState};
 use crate::slice_tool::{self, ChopAction, ChopState, SliceTool};
-use crate::sound_panel::{self, SoundPanel};
+use crate::sound_panel::{self, Part, SoundPanel};
 use crate::source::SourceView;
 use crate::warp_tool::{self, Tapped, WarpTool};
 use crate::widgets::{ButtonRow, KnobCard, PadBar, Setting, SettingList, ToolStrip};
@@ -80,22 +80,31 @@ pub const TOOLS: &str = "smp-tools";
 pub const OPTIONS: &str = "smp-options-btn";
 pub const RECORD_BUTTON: &str = "smp-record-btn";
 
-/// Trim shares its right-hand panel between Gain and fades and Options.
-/// Opening Recorder trades the overview for Keep and makes room above the
-/// wave for the recorder controls. The waveform width and zoom stay put.
-pub const LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
-                          row(col(row(smp-tools:384, smp-overview:*, smp-options-btn:146, smp-record-btn:148):60, \
-                          smp-wave:*, row(smp-region:*, smp-sound:460):300):*, \
-                          col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
+/// In Trim the four Sound rows are the Q-Link rail. Options trades the
+/// waveform for the region controls without changing the waveform's view.
+pub const BANKS: &str = "smp-banks";
+pub const FOOTER: &str = "smp-footer";
+pub const LAYOUT: &str = "col(header:60, smp-classic:160, \
+    row(col(row(smp-bar:*, smp-options-btn:132, smp-record-btn:148):60, smp-wave:*, smp-banks:72):*, smp-sound:256):*, \
+    smp-footer:68, hint:26)";
 
-const RECORD_LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
-                            row(col(row(smp-tools:384, smp-keep:*, smp-options-btn:146, smp-record-btn:148):60, \
-                            smp-recorder:64, smp-wave:*, row(smp-region:*, smp-sound:460):300):*, \
-                            col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
+const OPTIONS_LAYOUT: &str = "col(header:60, smp-classic:160, \
+    row(col(row(smp-bar:*, smp-options-btn:132, smp-record-btn:148):60, \
+    row(smp-tools:340, smp-overview:*, smp-send:410):54, smp-region:*):*, smp-sound:256):*, \
+    smp-banks:64, hint:26)";
 
-// The other tools need the wider settings panel. Keep their tools strip
-// in exactly the same place as Trim so a second tap lands on the same tool.
-const TOOL_LAYOUT: &str = "col(header:60, row(smp-bar:*, smp-send:450):60, \
+const RECORD_LAYOUT: &str = "col(header:60, smp-classic:160, \
+    row(col(row(smp-bar:*, smp-options-btn:132, smp-record-btn:148):60, \
+    row(smp-keep:*, smp-send:410):54, smp-recorder:64, smp-wave:*, smp-banks:72):*, smp-sound:256):*, \
+    smp-footer:68, hint:26)";
+
+const LIVE_LAYOUT: &str = "col(header:60, smp-classic:120, \
+    row(col(row(smp-bar:*, smp-options-btn:132, smp-record-btn:148):60, \
+    row(smp-keep:*, smp-send:410):54, smp-recorder:64, smp-wave:*, smp-region:208):*, \
+    col(smp-q1, smp-q2, smp-q3, smp-q4):256):*, hint:26)";
+
+// The other tools need the wider settings panel and a persistent tools strip.
+const TOOL_LAYOUT: &str = "col(header:60, row(smp-classic:*, col(smp-bar:*, smp-send:54):512):120, \
                           row(col(row(smp-tools:384, smp-overview:*, smp-keep:340):60, smp-recorder:64, \
                           smp-wave:*, row(smp-region:*, smp-sound:340):242):*, \
                           col(smp-q1, smp-q2, smp-q3, smp-q4):128):*, hint:26)";
@@ -782,6 +791,7 @@ impl WaveTab {
     /// and `hint` first) and shows `st`.
     pub fn add(ui: &mut Ui, name: &str, st: &WaveState) -> Result<WaveTab, String> {
         crate::send::add(ui);
+        ui.add(crate::classic::CLASSIC, crate::classic::Classic::default());
         ui.add(BAR, PadBar::new(&[]).roomier());
         ui.add(OVERVIEW, WaveOverview::new());
         let mut wave = Waveform::new();
@@ -809,6 +819,8 @@ impl WaveTab {
         ui.add(RECORDER, Recorder::new());
         ui.add(OPTIONS, ButtonRow::new(&["Options"]).roomier());
         ui.add(RECORD_BUTTON, ButtonRow::new(&["Recorder"]).roomier());
+        ui.add(BANKS, sound_panel::ScopeKeys::banks());
+        ui.add(FOOTER, sound_panel::ScopeKeys::footer());
         let mut sound = SoundPanel::add(ui);
         sound.set_roomier(ui, true);
         ui.add_page(name, LAYOUT)?;
@@ -850,7 +862,7 @@ impl WaveTab {
         self.tool
     }
 
-    /// Is Trim showing Reverse, Snap and Channels in place of Gain and fades?
+    /// Is Trim showing its full set of region controls?
     pub fn options_open(&self) -> bool {
         self.tool == Tool::Trim && self.options_open && !self.rec.recording
     }
@@ -862,7 +874,8 @@ impl WaveTab {
 
     /// Expose settings for a hardware REC press, including a failed start.
     pub fn open_recorder(&mut self, ui: &mut Ui) {
-        if !self.recorder_open {
+        if !self.recorder_open || self.options_open {
+            self.options_open = false;
             self.recorder_open = true;
             self.arrange(ui);
         }
@@ -877,16 +890,28 @@ impl WaveTab {
     // Change only this page, without dismissing a modal or reopening the
     // editor. Repeated level/status updates must not rebuild its layout.
     fn arrange(&mut self, ui: &mut Ui) {
-        self.recorder_open |= self.recording();
+        if self.recording() {
+            self.recorder_open = true;
+            self.options_open = false;
+        }
         let trim = self.tool == Tool::Trim;
-        let layout = match (trim, self.recorder_open) {
-            (false, _) => TOOL_LAYOUT,
-            (true, false) => LAYOUT,
-            (true, true) => RECORD_LAYOUT,
+        let layout = if !trim {
+            TOOL_LAYOUT
+        } else if self.recording() {
+            LIVE_LAYOUT
+        } else if self.options_open {
+            OPTIONS_LAYOUT
+        } else if self.recorder_open {
+            RECORD_LAYOUT
+        } else {
+            LAYOUT
         };
         self.sound.set_roomier(ui, trim);
         if ui.layout_of(&self.name) != Some(layout) {
             ui.add_page(&self.name, layout).expect("wave layout");
+            if let Some(r) = ui.rect_on(&self.name, WAVE) {
+                self.wave_w = Waveform::wave_rect(r).w;
+            }
         }
         if trim {
             let options = if self.options_open() {
@@ -921,6 +946,8 @@ impl WaveTab {
             self.slice.leave();
         }
         self.tool = tool;
+        self.options_open = false;
+        self.sound.set_roomier(ui, tool == Tool::Trim);
         if let Some(wave) = ui.get_mut::<Waveform>(WAVE) {
             wave.set_combined_channels(tool == Tool::Trim);
         }
@@ -930,8 +957,8 @@ impl WaveTab {
             list.editing = false;
         }
         self.show_tools(ui);
-        self.update(ui, st);
         self.arrange(ui);
+        self.update(ui, st);
     }
 
     /// The Grain tool's part open.
@@ -1141,6 +1168,86 @@ impl WaveTab {
     /// Play page; None while it has none).
     pub fn set_sound(&mut self, ui: &mut Ui, st: Option<PlayState>) {
         self.sound.update(ui, st);
+        if self.sound_knobs() {
+            self.show_sound_cards(ui);
+        }
+    }
+
+    /// The four numbered banks plus Movement and Grain. Those two
+    /// auxiliary pages have no physical LED.
+    pub fn trim_page(&self) -> Option<usize> {
+        (self.tool == Tool::Trim && !self.recording()).then(|| self.sound.trim_page())
+    }
+
+    pub fn trim_bank(&self) -> Option<usize> {
+        self.trim_page().filter(|&page| page < 4)
+    }
+
+    fn sound_knobs(&self) -> bool {
+        self.trim_page().is_some_and(|page| page != 0)
+    }
+
+    pub fn step_trim_bank(&mut self, ui: &mut Ui, st: &WaveState, back: bool) -> Option<usize> {
+        let page = self.trim_page()?;
+        self.sound.state()?;
+        let next = match (page, back) {
+            (4.., false) => 0,
+            (4.., true) => 3,
+            (_, false) => (page + 1) % 4,
+            (_, true) => (page + 3) % 4,
+        };
+        self.lift();
+        self.sound.open_trim_page(ui, next);
+        self.show_cards(ui, st);
+        Some(next)
+    }
+
+    fn show_sound_cards(&self, ui: &mut Ui) {
+        use play_tab::Row;
+        if self.sound.part() == Part::Grain {
+            for (k, (setting, control)) in self.sound.grain_controls().into_iter().enumerate() {
+                let Some(card) = ui.get_mut::<KnobCard>(QLINKS[k]) else {
+                    continue;
+                };
+                card.label = format!("Q-Link {} · {}", k + 1, setting.name);
+                (card.value, card.sub) = grain_tab::split_unit(&setting.value);
+                card.pos = if let Look::Knob { pos, .. } = control.look {
+                    pos
+                } else {
+                    0.0
+                };
+                card.enabled = !control.faint;
+                card.why = control.why;
+                card.focused = false;
+            }
+            return;
+        }
+        for (k, &row) in self.sound.part().rows().iter().enumerate() {
+            let Some(card) = ui.get_mut::<KnobCard>(QLINKS[k]) else {
+                continue;
+            };
+            let name = match row {
+                Row::Wow => "Wow",
+                Row::VelToPitch => "Vel pitch",
+                Row::FilterEnv => "Env",
+                _ => row.label(),
+            };
+            card.label = format!("Q-Link {} · {}", k + 1, name);
+            card.focused = false;
+            let Some(st) = self.sound.state() else {
+                card.enabled = false;
+                card.why = "No sound on the pad".into();
+                card.value.clear();
+                card.sub.clear();
+                card.pos = 0.0;
+                continue;
+            };
+            (card.value, card.sub) = play_tab::card_text(&play_tab::text_of(st, 0, 0, row));
+            card.pos = play_tab::place_of(st, 0, 0, row);
+            let why = play_tab::faint_why(st, row);
+            card.enabled = why.is_none();
+            card.why = why.unwrap_or_default().to_string();
+        }
     }
 
     /// The Sound section.
@@ -1167,6 +1274,7 @@ impl WaveTab {
         }
         self.show_tools(ui);
         if was != self.rec.recording {
+            self.sound.set_recording(ui, self.rec.recording);
             // The same row number now names a different control.
             self.lift();
             if let Some(list) = ui.get_mut::<SettingList>(REGION) {
@@ -1589,6 +1697,10 @@ impl WaveTab {
             }
             return;
         }
+        if self.sound_knobs() {
+            self.show_sound_cards(ui);
+            return;
+        }
         if self.tool == Tool::Grain {
             self.show_grain_cards(ui, st);
             return;
@@ -1630,6 +1742,9 @@ impl WaveTab {
                 card.why = "No loop: set Mode to Loop first".to_string();
                 card.focused = *m == self.focus;
             }
+        }
+        if self.trim_page() == Some(0) {
+            self.sound.show(ui);
         }
     }
 
@@ -1865,25 +1980,16 @@ impl WaveTab {
         let r = &st.region;
         let rows = self.rows(st);
         let controls = self.controls(st);
-        let panel = panel(self.tool == Tool::Trim, self.options_open());
+        let panel = panel(self.tool == Tool::Trim);
         if let Some(list) = ui.get_mut::<SettingList>(REGION) {
             list.right = mode_label(r.mode).to_string();
             list.rows = rows;
             list.controls = controls;
             if !panel.has_row(list.selected) {
-                list.selected = if self.options_open() {
-                    Row::Reverse
-                } else {
-                    Row::Gain
-                }
-                .index();
+                list.selected = Row::Mode.index();
                 list.editing = false;
             }
-            list.buttons = if self.options_open() {
-                Vec::new()
-            } else {
-                vec![Row::Normalize.index()]
-            };
+            list.buttons = vec![Row::Normalize.index()];
             list.panel = Some(panel);
             list.typed = Vec::new();
         }
@@ -2025,16 +2131,43 @@ impl WaveTab {
             if ev.kind == EventKind::Tab(0) && self.tool == Tool::Trim && !self.recording() {
                 self.lift();
                 if ev.widget == OPTIONS {
+                    self.recorder_open = false;
                     self.options_open = !self.options_open;
                     self.show_list(ui, st);
                 } else {
+                    self.options_open = false;
                     self.recorder_open = !self.recorder_open;
                 }
                 self.arrange(ui);
             }
             return None;
         }
+        if ev.widget == BANKS {
+            if let EventKind::Tab(index) = ev.kind {
+                if self.trim_page().is_some() && index < Part::TRIM_PAGES.len() {
+                    self.lift();
+                    self.sound.open_trim_page(ui, index);
+                    if let Some(list) = ui.get_mut::<SettingList>(sound_panel::SOUND) {
+                        list.selected = 0;
+                        list.editing = false;
+                    }
+                    self.show_cards(ui, st);
+                }
+            }
+            return None;
+        }
         if ev.widget == sound_panel::SOUND {
+            if self.trim_page() == Some(0) {
+                match ev.kind {
+                    EventKind::Step { index, delta } if index > 0 => {
+                        return self.marker_turn(ui, st, index - 1, delta, false);
+                    }
+                    EventKind::Select(index) if index > 0 => {
+                        return self.marker_turn(ui, st, index - 1, 0, false);
+                    }
+                    _ => {}
+                }
+            }
             if let Some((row, delta)) = self.sound.grain_step(ev) {
                 // The Grain chip's four are the region's, as the Q-Links'.
                 self.sound.lift();
@@ -2046,7 +2179,11 @@ impl WaveTab {
             }
             // The Sound section's own undo steps; the panel's ends.
             self.gesture = None;
-            return self.sound.action(ui, ev).map(WaveAction::Play);
+            let a = self.sound.action(ui, ev).map(WaveAction::Play);
+            if self.trim_page().is_some() {
+                self.show_cards(ui, st);
+            }
+            return a;
         }
         if ev.widget == RECORDER {
             return recorder::action(&self.rec, &ev.kind).map(WaveAction::Rec);
@@ -2257,6 +2394,9 @@ impl WaveTab {
             }
             (name, EventKind::Select(_)) if QLINKS.contains(&name) => {
                 let k = QLINKS.iter().position(|q| *q == name)?;
+                if self.sound_knobs() || self.recording() {
+                    return None;
+                }
                 self.focus = Mark::ALL[k];
                 self.focus_cards(ui);
                 self.update_wheel(ui, st);
@@ -2343,6 +2483,37 @@ impl WaveTab {
             let mut r = st.region.clone();
             r.grain = grain_tab::turned(&r.grain, row, delta as f32, finer);
             return self.edit(st, Key::Grain(row), r);
+        }
+        if self.sound_knobs() {
+            if self.sound.part() == Part::Grain {
+                if st.region.mode != PlayMode::Granular || delta == 0 {
+                    return None;
+                }
+                let row = *sound_panel::GRAIN_ROWS.get(knob)?;
+                let mut r = st.region.clone();
+                r.grain = grain_tab::turned(&r.grain, row, delta as f32, fine);
+                return self.edit(st, Key::Grain(row), r);
+            }
+            self.gesture = None;
+            let a = self.sound.qlink(ui, knob, delta, fine);
+            self.show_sound_cards(ui);
+            return a.map(WaveAction::Play);
+        }
+        self.marker_turn(ui, st, knob, delta, fine)
+    }
+
+    /// A finger holding a marker and turning the wheel always edits that
+    /// marker, even if the physical knobs currently edit the pad.
+    pub fn marker_turn(
+        &mut self,
+        ui: &mut Ui,
+        st: &WaveState,
+        knob: usize,
+        delta: i32,
+        fine: bool,
+    ) -> Option<WaveAction> {
+        if self.recording() || self.tool != Tool::Trim {
+            return None;
         }
         let m = *Mark::ALL.get(knob)?;
         let now = m.frame(&st.region)?;
@@ -2644,6 +2815,9 @@ impl WaveTab {
     }
 
     fn focus_cards(&self, ui: &mut Ui) {
+        if self.sound_knobs() || self.recording() {
+            return;
+        }
         for (k, m) in Mark::ALL.iter().enumerate() {
             if let Some(card) = ui.get_mut::<KnobCard>(QLINKS[k]) {
                 card.focused = *m == self.focus;
@@ -2819,9 +2993,8 @@ impl WaveTab {
     }
 }
 
-/// Trim keeps the row IDs stable across switches. Only the two visible
-/// sections participate in touch targets and wheel navigation.
-fn panel(trim: bool, options: bool) -> Panel {
+/// All three region sections share the Options drawer.
+fn panel(trim: bool) -> Panel {
     let it = |k: Row| Item::new(k.index());
     let mut sections = vec![
         Section::new(
@@ -2853,10 +3026,10 @@ fn panel(trim: bool, options: bool) -> Panel {
         .from_top(),
     ];
     if trim {
-        sections.remove(if options { 1 } else { 2 });
         sections[0].note.clear();
-        sections[0].width = 374;
-        sections[1].width = 260;
+        sections[0].width = 390;
+        sections[1].width = 276;
+        sections[2].width = 246;
         for section in &mut sections {
             section.set_roomier();
         }
@@ -2969,28 +3142,116 @@ mod tests {
     }
 
     #[test]
-    fn trim_switches_only_the_visible_rows_and_releases_a_hidden_edit() {
+    fn trim_banks_follow_sound_controls_and_shift_tunes_in_cents() {
         let mut s = wave_sample(Fonts::embedded()).unwrap();
-        let list = s.ui.get_mut::<SettingList>(REGION).unwrap();
-        list.selected = Row::Normalize.index();
-        list.editing = true;
-        for (selected, hidden) in [(Row::Reverse, Row::Normalize), (Row::Gain, Row::Snap)] {
-            tap(&mut s, OPTIONS);
-            let list = s.ui.get::<SettingList>(REGION).unwrap();
-            let panel = list.panel.as_ref().unwrap();
-            assert_eq!(list.selected, selected.index());
-            assert!(!list.editing);
-            assert!(panel.has_row(selected.index()) && !panel.has_row(hidden.index()));
-            assert_eq!(panel.sections.len(), 2);
-            assert_eq!(
-                (panel.sections[0].width, panel.sections[1].width),
-                (374, 260)
-            );
-            assert_eq!(
-                list.buttons.contains(&Row::Normalize.index()),
-                !s.tab.options_open()
-            );
+        let job = |ui: &Ui, i: usize| ui.get::<KnobCard>(QLINKS[i]).unwrap().job().to_string();
+        let tune = |s: &Sample| s.tab.sound().state().unwrap().settings.tune_cents;
+        let cents = tune(&s);
+        assert_eq!(s.tab.trim_bank(), Some(0));
+        assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, false), Some(1));
+        assert_eq!(job(&s.ui, 0), "Tune");
+        for (fine, expected) in [(false, 10), (true, 11)] {
+            let a = s.tab.qlink(&mut s.ui, &s.state, 0, 1, fine);
+            assert!(matches!(a, Some(WaveAction::Play(PlayAction::Pad { .. }))));
+            assert_eq!(tune(&s), cents + expected);
         }
+        let select = |s: &mut Sample, delta| {
+            let ev = UiEvent {
+                widget: sound_panel::SOUND.into(),
+                kind: EventKind::Step { index: 0, delta },
+            };
+            assert!(s.tab.action(&mut s.ui, &ev, &s.state).is_none());
+        };
+        select(&mut s, 1); // Pitch to Amp
+        assert_eq!(s.tab.trim_bank(), Some(2));
+        for (k, name) in ["Attack", "Decay", "Sustain", "Release"].iter().enumerate() {
+            assert_eq!(job(&s.ui, k), *name);
+        }
+        assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, false), Some(3));
+        assert_eq!(job(&s.ui, 0), "Type");
+        let mut st = s.tab.sound().state().unwrap().clone();
+        st.settings.filter.kind = mpfree_sampler::model::FilterKind::Off;
+        s.tab.set_sound(&mut s.ui, Some(st));
+        assert!(!s.ui.get::<KnobCard>(QLINKS[1]).unwrap().enabled);
+        assert!(s.tab.qlink(&mut s.ui, &s.state, 1, 1, false).is_none());
+        assert!(s.tab.qlink(&mut s.ui, &s.state, 0, 1, false).is_some());
+        assert!(s.ui.get::<KnobCard>(QLINKS[1]).unwrap().enabled);
+        select(&mut s, 1); // Movement has no matching bank
+        assert_eq!(s.tab.trim_bank(), None);
+        assert_eq!(s.tab.trim_page(), Some(4));
+        assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, false), Some(0));
+        assert_eq!(job(&s.ui, 0), "Start");
+    }
+
+    #[test]
+    fn trim_selector_and_four_marker_knobs_match_the_right_column() {
+        let mut s = wave_sample(Fonts::embedded()).unwrap();
+        let list = s.ui.get::<SettingList>(sound_panel::SOUND).unwrap();
+        assert_eq!(list.rows[0].value, "Trim");
+        for (k, mark) in Mark::ALL.into_iter().enumerate() {
+            let card = s.ui.get::<KnobCard>(QLINKS[k]).unwrap();
+            assert_eq!(list.rows[k + 1].name, mark.label());
+            assert_eq!(list.controls[k + 1].faint, !card.enabled);
+            assert!(list.rows[k + 1].value.starts_with(&card.value));
+        }
+        let ev = UiEvent {
+            widget: sound_panel::SOUND.into(),
+            kind: EventKind::Step { index: 1, delta: 2 },
+        };
+        let Some(WaveAction::Region { region, .. }) = s.tab.action(&mut s.ui, &ev, &s.state) else {
+            panic!("the marker knob must move Start");
+        };
+        let Some(WaveAction::Region {
+            region: physical, ..
+        }) = s.tab.qlink(&mut s.ui, &s.state, 0, 2, false)
+        else {
+            panic!("Q1 must move Start");
+        };
+        assert_ne!(region.start, s.state.region.start);
+        assert_eq!(region, physical);
+    }
+
+    #[test]
+    fn recorder_and_other_tools_keep_their_own_knobs() {
+        let mut s = wave_sample(Fonts::embedded()).unwrap();
+        assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, true), Some(3));
+        let rec = RecorderView {
+            recording: true,
+            ..Default::default()
+        };
+        s.tab.set_recorder(&mut s.ui, rec, &s.state);
+        assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, false), None);
+        assert!(matches!(
+            s.tab.qlink(&mut s.ui, &s.state, 0, 1, false),
+            Some(WaveAction::Rec(_))
+        ));
+        s.tab
+            .set_recorder(&mut s.ui, RecorderView::default(), &s.state);
+        assert_eq!(s.tab.trim_bank(), Some(3));
+        assert_eq!(s.ui.get::<KnobCard>(QLINKS[0]).unwrap().job(), "Type");
+        for tool in [Tool::Slice, Tool::Warp, Tool::Grain] {
+            s.tab.set_tool(&mut s.ui, &s.state, tool);
+            assert_eq!(s.tab.step_trim_bank(&mut s.ui, &s.state, false), None);
+        }
+        s.tab.set_tool(&mut s.ui, &s.state, Tool::Trim);
+        assert_eq!(s.tab.trim_bank(), Some(0));
+    }
+
+    #[test]
+    fn trim_options_shows_all_region_controls_and_restores_the_wave() {
+        let mut s = wave_sample(Fonts::embedded()).unwrap();
+        let wave = s.ui.rect_of(WAVE).unwrap();
+        assert!(s.ui.rect_of(REGION).is_none());
+        tap(&mut s, OPTIONS);
+        assert!(s.ui.rect_of(WAVE).is_none());
+        let list = s.ui.get::<SettingList>(REGION).unwrap();
+        let panel = list.panel.as_ref().unwrap();
+        assert!(Row::ALL.iter().all(|row| panel.has_row(row.index())));
+        assert_eq!(panel.sections.len(), 3);
+        assert!(list.buttons.contains(&Row::Normalize.index()));
+        tap(&mut s, OPTIONS);
+        assert_eq!(s.ui.rect_of(WAVE), Some(wave));
+        assert!(s.ui.rect_of(REGION).is_none());
     }
 
     #[test]
@@ -2998,7 +3259,7 @@ mod tests {
         let mut s = wave_sample(Fonts::embedded()).unwrap();
         let lanes = |ui: &Ui| ui.get::<Waveform>(WAVE).unwrap().channel_lanes();
         let wave = s.ui.rect_of(WAVE).unwrap();
-        assert_eq!(wave.h, 210);
+        assert_eq!(wave.h, 258);
         assert_eq!(s.state.source.peaks.channels(), 2);
         assert_eq!(lanes(&s.ui), 1);
         s.tab.wheel(&mut s.ui, &s.state, 3);
@@ -3006,13 +3267,20 @@ mod tests {
         for tool in [Tool::Slice, Tool::Warp, Tool::Grain, Tool::Trim] {
             s.tab.set_tool(&mut s.ui, &s.state, tool);
             assert_eq!(lanes(&s.ui), if tool == Tool::Trim { 1 } else { 2 });
-            assert_eq!(s.ui.rect_of(WAVE).unwrap().w, wave.w);
+            assert_eq!(
+                s.ui.rect_of(WAVE).unwrap().w,
+                if tool == Tool::Trim {
+                    wave.w
+                } else {
+                    wave.w + 128
+                }
+            );
             assert_eq!(s.tab.view(&s.ui), Some(zoom));
         }
         let mut take = crate::live_take::LiveTake::new();
         take.update(&[0.0, 0.8, -0.4, 0.4]);
         s.tab.show_live(&mut s.ui, &take, 128, None, "Take", "");
-        assert_eq!(s.ui.rect_of(WAVE).unwrap().h, 134);
+        assert_eq!(s.ui.rect_of(WAVE).unwrap().h, 100);
         assert_eq!(lanes(&s.ui), 1);
     }
 
@@ -3021,7 +3289,7 @@ mod tests {
         let mut s = wave_sample(Fonts::embedded()).unwrap();
         let page = s.tab.name.clone();
         let wave = s.ui.rect_of(WAVE).unwrap();
-        let tools = s.ui.rect_of(TOOLS).unwrap();
+        assert!(s.ui.rect_of(TOOLS).is_none());
         assert!(s.ui.rect_of(RECORDER).is_none());
         tap(&mut s, OPTIONS);
         s.ui.add_page("overlay", "col(header, hint)").unwrap();
@@ -3044,15 +3312,15 @@ mod tests {
         }
         s.tab
             .set_recorder(&mut s.ui, RecorderView::default(), &s.state);
-        assert!(s.tab.options_open() && s.tab.recorder_open());
+        assert!(!s.tab.options_open() && s.tab.recorder_open());
         tap(&mut s, RECORD_BUTTON);
         assert_eq!(s.ui.rect_of(WAVE), Some(wave));
         for tool in [Tool::Warp, Tool::Slice, Tool::Grain, Tool::Trim] {
             s.tab.set_tool(&mut s.ui, &s.state, tool);
-            assert_eq!(s.ui.rect_of(TOOLS), Some(tools));
+            assert_eq!(s.ui.rect_of(TOOLS).is_some(), tool != Tool::Trim);
             assert_eq!(s.ui.rect_of(RECORDER).is_some(), tool != Tool::Trim);
         }
-        assert!(s.tab.options_open());
+        assert!(!s.tab.options_open());
         assert_eq!(s.ui.rect_of(WAVE), Some(wave));
     }
 }

@@ -328,7 +328,7 @@ mod tests {
     /// whose session played its `wait 1` faster than a second.
     #[test]
     fn a_qlink_turns_rest_is_timed_on_the_sessions_clock() {
-        const GRAIN: &str = "title Grain pitch turned twice\nwait 1\npad 1 100 0.5\ntap header tab Sample\ntap smp-tools tool Grain\ntap smp-region choice Grain: Grains\n";
+        const GRAIN: &str = "title Grain pitch turned twice\nwait 1\npad 1 100 0.5\ntap header tab Sample\ntap smp-options-btn button Options\ntap smp-tools tool Grain\ntap smp-region choice Grain: Grains\n";
         let run = |name: &str, first: &str, between: Option<std::time::Duration>, last: &str| {
             let dir = std::env::temp_dir()
                 .join(format!("mpfree-devtest-rest-{name}-{}", std::process::id()));

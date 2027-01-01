@@ -230,11 +230,37 @@ pub const STARTUP_BUTTON_LIGHTS: [[u8; 2]; 58] = [
     [0x43, 3],
 ];
 
-/// True if Akai's app was seen lighting this button (its CC is in the startup lights), so a light for it
-/// sends only a message the app sends. A note learned by the button guide may be something else, such
-/// as a Q-Link's touch, whose CC the app never sent.
+/// The four bank lamps on the MPC One (3.11.0, passive Q-Link Check).
+/// A full cycle on Akai's Main screen showed 90 → 91 → 92 → 93 → 90,
+/// always 0 for dark and 3 for lit. These are separate from button CC 0.
+const QLINK_LAMPS: [u8; 4] = [90, 91, 92, 93];
+
+/// The first update replaces any lights left on by Akai. Subsequently
+/// only changed lamps need writing, in CC order as in the capture.
+#[derive(Default)]
+pub struct QLinkLights {
+    shown: [Option<bool>; 4],
+}
+
+impl QLinkLights {
+    pub fn update(&mut self, bank: Option<u8>) -> impl Iterator<Item = [u8; 3]> + '_ {
+        self.shown
+            .iter_mut()
+            .enumerate()
+            .filter_map(move |(i, last)| {
+                let on = bank == Some(i as u8);
+                (last.replace(on) != Some(on))
+                    .then(|| button_light(QLINK_LAMPS[i], if on { 3 } else { 0 }))
+            })
+    }
+}
+
+/// Only observed button lights can follow remapped buttons. CC 90 occurs
+/// in the startup sequence but belongs to the bank lamps, not a button.
 pub fn app_lights(note: u8) -> bool {
-    STARTUP_BUTTON_LIGHTS.iter().any(|&[n, _]| n == note) || TRANSPORT_LIGHTS.contains(&note)
+    !QLINK_LAMPS.contains(&note)
+        && (STARTUP_BUTTON_LIGHTS.iter().any(|&[n, _]| n == note)
+            || TRANSPORT_LIGHTS.contains(&note))
 }
 
 /// Lights Akai's app was seen sending outside its startup: REC (73),
@@ -355,6 +381,27 @@ mod tests {
         assert!(STARTUP_BUTTON_LIGHTS
             .iter()
             .all(|&[n, v]| n < 0x80 && (1..=4).contains(&v)));
+    }
+
+    #[test]
+    fn qlink_indicator_matches_the_captured_cycle_and_clears_on_exit() {
+        let mut lights = QLinkLights::default();
+        let mut set = |bank| lights.update(bank).collect::<Vec<_>>();
+        assert_eq!(
+            set(None),
+            [[0xb0, 90, 0], [0xb0, 91, 0], [0xb0, 92, 0], [0xb0, 93, 0]]
+        );
+        assert!(set(None).is_empty());
+        assert_eq!(set(Some(0)), [[0xb0, 90, 3]]);
+        assert!(set(Some(0)).is_empty());
+        assert_eq!(set(Some(1)), [[0xb0, 90, 0], [0xb0, 91, 3]]);
+        assert_eq!(set(Some(2)), [[0xb0, 91, 0], [0xb0, 92, 3]]);
+        assert_eq!(set(Some(3)), [[0xb0, 92, 0], [0xb0, 93, 3]]);
+        assert_eq!(set(Some(0)), [[0xb0, 90, 3], [0xb0, 93, 0]]);
+        assert_eq!(set(None), [[0xb0, 90, 0]]);
+        assert_eq!(set(Some(3)), [[0xb0, 93, 3]]);
+        assert_eq!(set(Some(255)), [[0xb0, 93, 0]]);
+        assert!((90..=93).all(|cc| !app_lights(cc)));
     }
 
     #[test]

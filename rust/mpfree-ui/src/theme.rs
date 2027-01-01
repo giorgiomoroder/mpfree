@@ -189,6 +189,52 @@ pub const HIGH_WORDS: f32 = 7.0;
 pub const HIGH_EDGE: f32 = 4.5;
 
 impl Theme {
+    /// Page-local palette for the Sample editor. Keep the player's chosen
+    /// font sizes, control sizes and contrast. Do not add it to the global
+    /// picker or carry fixed colours over from another theme.
+    pub fn sample_amber(&self) -> Theme {
+        let t = Theme {
+            name: "Sample Amber".into(),
+            bg: Color::rgb(0x100903),
+            surface: Color::rgb(0x271504),
+            raised: Color::rgb(0x412306),
+            outline: Color::rgb(0x88521D),
+            text: Color::rgb(0xFFE2A1),
+            text_dim: Color::rgb(0xFBA14A),
+            text_faint: Color::rgb(0xE68E42),
+            accent: Color::rgb(0xFFBD58),
+            accent2: Color::rgb(0xFF9340),
+            on_accent: Color::rgb(0x100903),
+            good: Color::rgb(0xFFED49),
+            warn: Color::rgb(0xFF8144),
+            bad: Color::rgb(0xFF6840),
+            track: [
+                0xFFBD58, 0xFF9A43, 0xFFE374, 0xFFD79A, 0xFF8543, 0xFFC973, 0xF4A750, 0xFFF0B5,
+            ]
+            .map(Color::rgb),
+            radius: 6,
+            corners: Corners::Round,
+            glow: 0,
+            text_glow: 0,
+            backdrop: Backdrop::Solid,
+            backdrop_to: Color::rgb(0x271504),
+            backdrop_line: Color::rgb(0x412306),
+            tint: 255,
+            mode: Mode::Dark,
+            ..self.clone()
+        }
+        .with_roles(&[(Role::Highlight, 0xFFF6DD), (Role::Record, 0xFF5340)]);
+        if self.words >= HIGH_WORDS {
+            t.high_contrast()
+        } else {
+            t
+        }
+    }
+
+    pub fn is_sample_amber(&self) -> bool {
+        self.name == "Sample Amber" && self.bg == Color::rgb(0x100903)
+    }
+
     /// The default: dark, for a studio, with one blue accent and status colours.
     pub fn dark() -> Theme {
         Theme {
@@ -1637,6 +1683,29 @@ pub fn contrast(a: Color, b: Color) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sample_amber_keeps_accessibility_and_is_local_to_the_editor() {
+        for name in BUILTIN {
+            let base = Theme::builtin(name).unwrap();
+            assert!(!base.is_sample_amber());
+            for source in [&base, &base.high_contrast()] {
+                let t = source.sample_amber();
+                assert!(t.is_sample_amber());
+                assert_eq!(t.accent, Color::rgb(0xFFBD58));
+                assert_eq!(t.words, source.words);
+                assert_eq!(t.text_size, source.text_size);
+                assert_eq!(t.control_size, source.control_size);
+                assert_eq!(t.role(Role::Qlink2), t.track[1]);
+                assert!(t.check().is_empty(), "{name}: {:?}", t.check());
+                for ink in [t.text, t.text_dim, t.text_faint] {
+                    assert!(contrast(ink, t.raised) >= t.words);
+                }
+                assert!(contrast(t.on_accent, t.accent) >= t.words);
+            }
+            assert_eq!(base, Theme::builtin(name).unwrap());
+        }
+    }
 
     #[test]
     fn builtins_round_trip_through_text() {

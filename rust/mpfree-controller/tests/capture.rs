@@ -157,7 +157,7 @@ fn data_wheel_three_clicks_each_way() {
 #[test]
 fn buttons_press_and_release() {
     let ev = events(&hex(
-        "90317f 903100 90277f 902700 90527f 905200 90517f 905100",
+        "90317f 903100 90277f 902700 90527f 905200 90517f 905100 90007f 900000",
     ));
     let b = |note, pressed| ControlEvent::Button { note, pressed };
     assert_eq!(
@@ -171,6 +171,9 @@ fn buttons_press_and_release() {
             b(button::PLAY, false),
             b(button::STOP, true),
             b(button::STOP, false),
+            // The Q-Link bank button is note zero, including on release.
+            b(button::Q_LINK, true),
+            b(button::Q_LINK, false),
         ]
     );
 }

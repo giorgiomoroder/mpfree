@@ -413,7 +413,14 @@ impl Desk<'_> {
                 }
             }
             gui::FromUi::UndoReady(ready) => app.set_undo_ready(ready),
+            gui::FromUi::QLinkIndicator(bank) => app.qlink_indicator = bank,
             gui::FromUi::Overlay(on) => app.set_overlay(on),
+            gui::FromUi::TrackMute { track, mute } => fx.push(app::Effect::TrackMute {
+                track,
+                wait: app.mute_waits(),
+                solo: false,
+                on: Some(mute),
+            }),
             gui::FromUi::SampleEditing(on) => app.set_sample_editing(on),
             gui::FromUi::Recall(on) => app.set_recall(on),
             gui::FromUi::Outline(shown) => app.set_outline(shown),

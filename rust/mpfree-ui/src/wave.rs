@@ -353,6 +353,7 @@ const GRAIN_W: i32 = 4;
 
 fn marker_color(t: &Theme, k: MarkerKind) -> Color {
     match k {
+        MarkerKind::Edge if t.is_sample_amber() => t.accent2,
         MarkerKind::Edge => t.accent,
         MarkerKind::Loop => t.good,
         MarkerKind::Slice => t.text,
@@ -837,7 +838,12 @@ impl Widget for Waveform {
 
         // The wave, one column at a time, only where the clip needs it.
         if let Some(p) = &self.peaks {
-            let (on, off) = (t.accent, t.accent.mix(t.surface, 0.62));
+            let on = if t.is_sample_amber() {
+                t.accent.mix(t.text, 0.46)
+            } else {
+                t.accent
+            };
+            let off = on.mix(t.surface, 0.62);
             let (on_rms, off_rms) = (on.mix(t.text, 0.35), off.mix(t.text, 0.15));
             let (rs, re) = self
                 .region
@@ -1405,6 +1411,32 @@ mod tests {
             R,
         );
         canvas
+    }
+
+    #[test]
+    fn sample_amber_wave_and_markers_are_distinct() {
+        let t = Theme::dark().sample_amber();
+        let mut w = Waveform::new();
+        let width = Waveform::wave_rect(R).w;
+        let data = [1.0, 0.0].repeat(width as usize);
+        w.set_peaks(
+            Some(Arc::new(RawPeaks::new(data.into(), 1).unwrap())),
+            width,
+        );
+        let mut c = SoftCanvas::new(R.w, R.h);
+        w.paint(
+            &mut PaintCx {
+                canvas: &mut c,
+                theme: &t,
+                fonts: &mut Fonts::embedded(),
+            },
+            R,
+        );
+        let wave = c.pixel(50, Waveform::wave_rect(R).y + 12);
+        assert_eq!(wave, t.accent.mix(t.text, 0.46));
+        assert_ne!(wave, marker_color(&t, MarkerKind::Edge));
+        assert_eq!(marker_color(&t, MarkerKind::Loop), t.good);
+        assert_ne!(t.good, marker_color(&t, MarkerKind::Edge));
     }
 
     #[test]

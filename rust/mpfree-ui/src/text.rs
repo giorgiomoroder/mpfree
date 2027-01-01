@@ -8,6 +8,10 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
+// Share MPFree's public-domain 8×8 console alphabet without the log renderer.
+#[path = "../../mpfree-screen-log/src/font.rs"]
+mod lcd;
+
 pub const INTER_REGULAR: &[u8] = include_bytes!("../fonts/Inter-Regular-Latin.ttf");
 pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../fonts/Inter-SemiBold-Latin.ttf");
 pub const JETBRAINS_MONO: &[u8] = include_bytes!("../fonts/JetBrainsMono-Regular-Latin.ttf");
@@ -43,6 +47,7 @@ pub struct Face {
     /// The parsed font, about 1.5 MB a face: shared by a face's copies.
     font: Arc<fontdue::Font>,
     cache: HashMap<(char, u32), Glyph>,
+    bitmap: bool,
 }
 
 /// A copy shares the parsed font and starts its own glyph cache: a screen
@@ -53,12 +58,47 @@ impl Clone for Face {
         Face {
             font: Arc::clone(&self.font),
             cache: HashMap::new(),
+            bitmap: self.bitmap,
         }
     }
 }
 
 fn key(px: f32) -> u32 {
     (px * 4.0).round() as u32
+}
+
+/// Seven rows above the baseline and one for descenders. Stretch the cells
+/// vertically for the LCD proportions, keeping crisp edges at every size.
+fn lcd_glyph(c: char, px: f32) -> Option<Glyph> {
+    if !(lcd::FIRST as char..=lcd::LAST as char).contains(&c) {
+        return None;
+    }
+    let rows = lcd::GLYPHS[(c as u8 - lcd::FIRST) as usize];
+    let width = (px * 0.6).round().max(8.) as usize;
+    let cap = (px * 0.71).round().max(7.) as usize;
+    let height = if rows[7] == 0 {
+        cap
+    } else {
+        cap + (cap + 3) / 7
+    };
+    let mut bitmap = vec![0; width * height];
+    for (y, row) in bitmap.chunks_exact_mut(width).enumerate() {
+        let bits = rows[((2 * y + 1) * 7 / (2 * cap)).min(7)];
+        for (x, sample) in row.iter_mut().enumerate() {
+            let bit = (2 * x + 1) * 4 / width;
+            if bits & (1 << bit) != 0 {
+                *sample = 255;
+            }
+        }
+    }
+    Some(Glyph {
+        xmin: 0,
+        ymin: cap as i32 - height as i32,
+        width,
+        height,
+        advance: width as f32,
+        bitmap,
+    })
 }
 
 impl Face {
@@ -68,6 +108,7 @@ impl Face {
         Ok(Face {
             font: Arc::new(font),
             cache: HashMap::new(),
+            bitmap: false,
         })
     }
 
@@ -81,7 +122,13 @@ impl Face {
             self.cache.clear();
         }
         let font = &self.font;
+        let lcd = self.bitmap;
         self.cache.entry((c, key(px))).or_insert_with(|| {
+            if lcd {
+                if let Some(glyph) = lcd_glyph(c, px) {
+                    return glyph;
+                }
+            }
             let (m, bitmap) = font.rasterize(c, px);
             Glyph {
                 xmin: m.xmin,
@@ -224,6 +271,8 @@ pub struct Fonts {
     pub sans: Face,
     pub bold: Face,
     pub mono: Face,
+    lcd: Option<Face>,
+    use_lcd: bool,
     /// The face drawn for each role: a theme can swap them (a console theme
     /// draws everything in mono) without any widget changing.
     roles: [FontId; 3],
@@ -238,6 +287,8 @@ impl Fonts {
             sans: Face::from_bytes(INTER_REGULAR).expect("built-in Inter Regular"),
             bold: Face::from_bytes(INTER_SEMIBOLD).expect("built-in Inter SemiBold"),
             mono: Face::from_bytes(JETBRAINS_MONO).expect("built-in JetBrains Mono"),
+            lcd: None,
+            use_lcd: false,
             roles: [FontId::Sans, FontId::Bold, FontId::Mono],
             log: None,
         }
@@ -269,8 +320,20 @@ impl Fonts {
         self.roles = [body, title, FontId::Mono];
     }
 
+    /// The Sample page uses a single cached bitmap face for all three roles.
+    /// Symbols and accented names fall back to the configured monospace font.
+    pub(crate) fn set_sample_bitmap(&mut self, enabled: bool) {
+        self.use_lcd = enabled;
+    }
+
     /// The face drawn for `id`, after the theme's swaps.
     pub fn face(&mut self, id: FontId) -> &mut Face {
+        if self.use_lcd {
+            return self.lcd.get_or_insert_with(|| Face {
+                bitmap: true,
+                ..self.mono.clone()
+            });
+        }
         let id = match id {
             FontId::Sans => self.roles[0],
             FontId::Bold => self.roles[1],
@@ -414,6 +477,26 @@ impl Fonts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sample_bitmap_is_monospaced_and_leaves_other_pages_alone() {
+        let mut fonts = Fonts::embedded();
+        let original = fonts.measure(FontId::Sans, 27., "iii");
+        fonts.set_sample_bitmap(true);
+        assert_eq!(fonts.measure(FontId::Sans, 27., "iii"), 48);
+        assert_eq!(fonts.measure(FontId::Bold, 27., "WWW"), 48);
+        assert!(
+            fonts
+                .face(FontId::Mono)
+                .glyph('A', 27.)
+                .bitmap
+                .iter()
+                .all(|&p| p == 0 || p == 255)
+        );
+        assert!(fonts.measure(FontId::Mono, 27., "é—…") > 0);
+        fonts.set_sample_bitmap(false);
+        assert_eq!(fonts.measure(FontId::Sans, 27., "iii"), original);
+    }
     use crate::canvas::SoftCanvas;
 
     #[test]
