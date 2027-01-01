@@ -188,7 +188,25 @@ pub const HIGH_WORDS: f32 = 7.0;
 /// where the themes' own reach 3:1.
 pub const HIGH_EDGE: f32 = 4.5;
 
+/// The launcher artwork uses a single red channel, independent of the player palette.
+pub(crate) mod launcher {
+    use super::Color;
+    pub const BLACK: Color = Color::rgb(0);
+    pub const BRIGHT: Color = Color::rgb(0xff0000);
+    pub const RED: Color = Color::rgb(0xdc0000);
+    pub const DARK: Color = Color::rgb(0x500000);
+}
+
 impl Theme {
+    /// Lens and reflected light for the active bank indicator.
+    pub fn bank_lamp(&self) -> (Color, Color) {
+        if self.is_sample_amber() {
+            (Color::rgb(0xff372a), Color::rgb(0xffb094))
+        } else {
+            (self.record(), self.role(Role::Highlight))
+        }
+    }
+
     /// Page-local palette for the Sample editor. Keep the player's chosen
     /// font sizes, control sizes and contrast. Do not add it to the global
     /// picker or carry fixed colours over from another theme.

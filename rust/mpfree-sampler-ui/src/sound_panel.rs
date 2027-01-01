@@ -27,9 +27,7 @@
 //! The section is a [`SettingList`] drawn as a one-section panel, so the
 //! hold-and-turn of the wheel works on it as on every panel.
 
-use mpfree_ui::{
-    Align, Color, EventKind, FontId, PaintCx, Rect, Target, Touch, Ui, UiEvent, Widget,
-};
+use mpfree_ui::{Align, EventKind, FontId, PaintCx, Rect, Target, Touch, Ui, UiEvent, Widget};
 
 use mpfree_sampler::model::{PlayMode, Region};
 
@@ -99,18 +97,13 @@ impl Widget for ScopeKeys {
                 text = rest;
             } else {
                 let (lamp, rest) = text.take_left(26);
+                let (lit, glint) = t.bank_lamp();
                 let lens = Rect::new(lamp.x + 2, lamp.y + (lamp.h - 20) / 2, 20, 20);
-                cx.canvas.fill_round_rect(
-                    lens,
-                    10,
-                    if on { Color::rgb(0xff372a) } else { t.outline },
-                );
+                cx.canvas
+                    .fill_round_rect(lens, 10, if on { lit } else { t.outline });
                 if on {
-                    cx.canvas.fill_round_rect(
-                        Rect::new(lens.x + 5, lens.y + 4, 6, 6),
-                        3,
-                        Color::rgb(0xffb094),
-                    );
+                    cx.canvas
+                        .fill_round_rect(Rect::new(lens.x + 5, lens.y + 4, 6, 6), 3, glint);
                 } else {
                     cx.canvas.fill_round_rect(lens.inset(2), 8, bg);
                 }
@@ -652,7 +645,7 @@ mod tests {
         let r = Rect::new(0, 0, 988, 72);
         let mut canvas = SoftCanvas::new(r.w, r.h);
         let mut fonts = Fonts::embedded();
-        let theme = Theme::dark();
+        let theme = Theme::dark().sample_amber();
         for selected in 0..6 {
             keys.bank = Some(selected);
             keys.paint(
@@ -667,7 +660,7 @@ mod tests {
                 let b = keys.key(r, k);
                 assert_eq!(canvas.pixel(b.x + 4, b.y + 4), theme.surface);
                 assert_eq!(
-                    canvas.pixel(b.x + 18, b.y + b.h / 2 + 3) == Color::rgb(0xff372a),
+                    canvas.pixel(b.x + 18, b.y + b.h / 2 + 3) == theme.bank_lamp().0,
                     selected == k
                 );
             }
